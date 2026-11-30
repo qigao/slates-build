@@ -109,7 +109,7 @@ def main() -> int:
     ]
     inc_flags = " ".join(f'-I"{i}"' for i in includes)
     cflags = (
-        f'-std=c11 -O2 -Wall -Wextra -Wpedantic -DHAS_ZSTD=1 '
+        f'-std=c11 -O2 -Wall -Wextra -Wpedantic '
         f'-DSLATE_NAME=\\"slate\\" -DSLATE_VERSION=\\"{version}\\" {inc_flags}'
     )
 

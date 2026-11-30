@@ -2,7 +2,7 @@
   "windows-llvm-mingw-x64": [
     {
       "env": "SALTS_BASE_ROOT",
-      "marker": "include/core/zstd.h",
+      "marker": "include/core/platform.h",
       "url": "https://github.com/qigao/salts-base/releases/download/v0.1.8/salts-base-0.1.8-windows-llvm-mingw-x64.tar",
       "sha256": "2e787586e418ed1943d680b56a90cd725e545e77bdd3203fcc5f81a6799c7a28"
     },
@@ -34,7 +34,7 @@
   "linux-clang-x64": [
     {
       "env": "SALTS_BASE_ROOT",
-      "marker": "include/core/zstd.h",
+      "marker": "include/core/platform.h",
       "url": "https://github.com/qigao/salts-base/releases/download/v0.1.8/salts-base-0.1.8-linux-clang-x64.tar",
       "sha256": "0414ecf3e6dfcefc61073c09b6ad5a41423eb1654572d8d6cfb9792d2212a585"
     },
@@ -60,7 +60,7 @@
   "linux-clang-arm64": [
     {
       "env": "SALTS_BASE_ROOT",
-      "marker": "include/core/zstd.h",
+      "marker": "include/core/platform.h",
       "url": "https://github.com/qigao/salts-base/releases/download/v0.1.8/salts-base-0.1.8-linux-clang-arm64.tar",
       "sha256": "0f8139280ca73b6e4e9837f8682d1c393f3b975c242e05017f543c802fc662f7"
     },
@@ -86,7 +86,7 @@
   "macos-clang-arm64": [
     {
       "env": "SALTS_BASE_ROOT",
-      "marker": "include/core/zstd.h",
+      "marker": "include/core/platform.h",
       "url": "https://github.com/qigao/salts-base/releases/download/v0.1.8/salts-base-0.1.8-macos-clang-arm64.tar",
       "sha256": "9c189b94732cfec35231d1ba262efdbb7414013b181a531fa1bae2caf2959dbe"
     },

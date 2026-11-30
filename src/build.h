@@ -335,7 +335,6 @@ typedef struct {
 } ResolvedTool;
 int run_env_command(int count, char **args);
 int run_fs_command(int count, char **args);
-int run_fs_zstd_command(int count, char **args, bool decompress);
 int run_fs_pack_command(int count, char **args);
 int run_fs_unpack_command(int count, char **args);
 int run_exec_command(int count, char **args);

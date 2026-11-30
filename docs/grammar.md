@@ -38,7 +38,7 @@ EnvOption   = Arg("--set", String) | Arg("--unset", String)
 Fs          = "fs", FsOp, { ShellArgument } ;
 FsOp        = "mkdir" | "copy" | "copy-if-different" | "copy-dir" | "rm"
             | "mv" | "touch" | "chmod" | "symlink" | "cat" | "write"
-            | "compare" | "sha256" | "zstd" | "unzstd" | "pack" | "unpack" ;
+            | "compare" | "sha256" | "pack" | "unpack" ;
 Which       = "which", ShellArgument, { ShellArgument } ;
 Host        = "host", [ "--rid" | "--os" | "--arch" | "--exe" ] ;
 
