@@ -96,9 +96,9 @@ def main() -> int:
     host_os, host_arch, exe = detect_host()
     path_sep = ";" if host_os == "windows" else ":"
     builder = Path(ns.builder).resolve()
-    cc = Path(ns.cc).resolve()
+    cc = Path(ns.cc)
     if ns.cxx:
-        cxx = Path(ns.cxx).resolve()
+        cxx = Path(ns.cxx)
     else:
         name = cc.name
         if "clang" in name and "++" not in name:
@@ -107,7 +107,7 @@ def main() -> int:
             cxx = cc.with_name(name.replace("gcc", "g++", 1))
         else:
             cxx = cc
-    ar = Path(ns.ar).resolve()
+    ar = Path(ns.ar)
 
     if ns.driver:
         driver = ns.driver

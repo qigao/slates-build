@@ -42,6 +42,14 @@ jobs:
       - name: Restore pinned SDKs and bootstrap Slate
         shell: pwsh
         run: ./.github/restore-sdks.ps1 -Profile '${{ matrix.profile }}'
+      - name: Prepare Linux llvm-ar
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! command -v llvm-ar >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y llvm
+          fi
       - name: Prepare macOS llvm-ar
         if: runner.os == 'macOS'
         shell: pwsh
@@ -73,11 +81,13 @@ jobs:
           $suffix = if ($IsWindows) { '.exe' } else { '' }
           $slate = (Resolve-Path "./out/ci-install/bin/slate$suffix").Path
           $cc = if ($env:CC) { $env:CC } else { (Get-Command clang -CommandType Application | Select-Object -First 1).Source }
+          $cxx = if ($IsWindows) { Join-Path (Split-Path $cc -Parent) 'x86_64-w64-mingw32-clang++.exe' } else { (Get-Command clang++ -CommandType Application | Select-Object -First 1).Source }
           $ar = if ($IsWindows) { Join-Path (Split-Path $cc -Parent) 'llvm-ar.exe' } else { (Get-Command llvm-ar -CommandType Application | Select-Object -First 1).Source }
           & $slate exec test-native -- `
             --builder $slate `
             --install-tree (Resolve-Path './out/ci-install').Path `
             --cc $cc `
+            --cxx $cxx `
             --ar $ar `
             --driver '${{ matrix.compiler }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
