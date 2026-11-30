@@ -264,7 +264,7 @@ static void apply_module_fields(Graph *g, Module *m, const Json *value,
   const Json *install = member(value, "install");
   if (install) {
     const char *where = format_string("{}.install", origin);
-    check_fields(install, where, " headers assets exportTarget version cmakeTarget ");
+    check_fields(install, where, " headers assets exportTarget version ");
     const Json *export_target = member(install, "exportTarget");
     if (export_target) {
       if (json_type(export_target) != JSON_BOOL)
@@ -276,14 +276,6 @@ static void apply_module_fields(Graph *g, Module *m, const Json *value,
       if (!identifier(version))
         failf("{}: invalid SDK version '{}'", where, version);
       m->export_version = version;
-    }
-    const char *cmake_target = optional_string(member(install, "cmakeTarget"), where);
-    if (cmake_target) {
-      const char *scope = strstr(cmake_target, "::");
-      if (!scope || !identifier(slice(cmake_target, (size_t)(scope - cmake_target))) ||
-          !identifier(scope + 2) || strchr(scope + 2, ':'))
-        failf("{}: cmakeTarget requires Package::Target", where);
-      m->cmake_target = cmake_target;
     }
     const char *fields[] = {"assets", "headers"};
     for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
@@ -494,8 +486,6 @@ static void add_module(Graph *g, Settings *declared, const char *file,
     }
   }
   m->declared_public_includes = m->public_usage.includes;
-  if (m->cmake_target && !m->export_target)
-    failf("{}: cmakeTarget requires exportTarget", m->name);
   if ((m->package && m->kind != MODULE_PREBUILT) ||
       (!m->package && same(type, "external")))
     failf("{}: external requires a package; package requires external or prebuilt",

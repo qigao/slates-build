@@ -4,31 +4,27 @@
 Ninja executes compile, archive, link, and task rules. `slate test` builds
 and runs tests declared in the project's module manifests.
 
-The CUDA, external-runner, and CMake-export examples cover additions in the
+The CUDA, external-runner, archive, and host-tool examples cover additions in the
 current source tree. If an installed release does not recognize those
 options, use a build from source.
 
 ## Bootstrap the generator
 
-Install CMake 3.27 or later, Ninja, and the ABI-matched SDKs listed in the
-[bootstrap README](https://github.com/qigao/slates-build#bootstrap). On Windows with LLVM-MinGW,
-use the VS Code task **CMake: configure and build Slate** or follow the manual
-PowerShell commands in the bootstrap README. With another toolchain, supply
-the SDK roots and exact `SALTS_BASE_VERSION`, `SALTS_UTILS_VERSION`, and
-`CMETA_VERSION` environment values to CMake, then configure with the matching
-compiler. The Windows environment loader reads these values from `.env`.
+Install Ninja and the ABI-matched SDKs listed in the
+[bootstrap README](https://github.com/qigao/slates-build#bootstrap). Download a
+published Slate CLI from GitHub Releases (or run `python3 bootstrap.py` on a
+new platform without a prebuilt binary), then build and install Slate with
+Slate itself:
 
 ```sh
-cmake --build out/bootstrap --target slate
-ctest --test-dir out/bootstrap --output-on-failure --no-tests=error
-cmake --install out/bootstrap --prefix out/bootstrap-install
+slate build --preset release-mingw   # or --preset release on Linux/macOS
+slate install --preset release-mingw --components runtime --prefix out/install
+slate exec test-native -- --builder out/install/bin/slate --install-tree out/install --cc <cc> --ar <ar>
 ```
 
 Put the installed `bin` directory on `PATH` or invoke the executable by full
 path. For a portable distribution, keep `bin/` and `share/slates/` under the
 same prefix. Slate finds its templates relative to the executable directory.
-The VS Code task
-**CMake: build Slate** also builds `out/bootstrap`.
 
 The compiler used to bootstrap the generator must match the SDK ABI. The
 compiler selected by `slate gen` controls the project being generated.
@@ -133,45 +129,18 @@ companion module that references `pkg.json`. Consumers can load the companion
 through `libraries` and use the exported target name in `deps`.
 [See the sample SDK](examples.md#export-and-consume-an-sdk)
 
-### Export a CMake target
+## Archive and zstd helpers
 
-To let CMake applications consume the same installed SDK, add a namespaced
-`cmakeTarget` to an exported library. This `install` block belongs to a
-target named `mylib`; its public include directory must also be declared in
-`public.includeDirs`.
+`slate fs` includes built-in zstd compression (via `Salts::Core`) and portable
+archive support for `.tar`, `.tar.zst`, `.tar.gz`, and `.zip`:
 
-```json
-"install": {
-  "exportTarget": true,
-  "version": "1.2.3",
-  "cmakeTarget": "Mylib::Mylib",
-  "headers": [{ "from": "include", "to": "include" }],
-  "assets": [{ "from": "cmake/MylibConfig.cmake", "to": "lib/cmake/Mylib" }]
-}
+```sh
+slate fs zstd -l 3 data.bin data.bin.zst
+slate fs unzstd data.bin.zst data.out
+slate fs pack -C dist my-sdk.tar.zst my-sdk
+slate fs pack -C dist my-sdk.zip my-sdk
+slate fs unpack --strip 1 my-sdk.tar.zst unpacked/
 ```
-
-Create `cmake/MylibConfig.cmake` beside the module's sources with this entry
-point. Slate generates and installs `mylib-target.cmake` in the same directory.
-
-```cmake
-include("${CMAKE_CURRENT_LIST_DIR}/mylib-target.cmake")
-```
-
-Install the SDK with `slate install --target mylib --components runtime,dev
---prefix dist/mylib-sdk`. A CMake application can then use the imported target.
-
-```cmake
-find_package(Mylib CONFIG REQUIRED)
-target_link_libraries(app PRIVATE Mylib::Mylib)
-```
-
-Pass the installed SDK prefix through `CMAKE_PREFIX_PATH` when configuring
-the application. The generated target uses the same installed include paths,
-link inputs, and compile usage as the Slate SDK export. The project supplies
-the package entry point; Slate generates the individual target file.
-An export's version defaults to the top-level project `version`, or `0.0.0`
-when neither version is declared. See the
-[installation reference](grammar.md#installation-mappings).
 
 ## Run Ninja subtools
 
@@ -507,8 +476,6 @@ the appropriate CUDA link libraries for that platform.
 `compilePoolDepth` limits concurrent compilation to an integer from 1 to
 1024. It is independent of `linkPoolDepth`. `options.cFlags` and
 `options.cxxFlags` add flags for their respective host source languages.
-The [CUDA integration fixture](https://github.com/qigao/slates-build/blob/main/tests/cuda.cmake)
-contains a complete two-source device-link example.
 
 ## Share a library manifest across projects
 
@@ -666,7 +633,7 @@ Windows and Linux.
 | Generated source is missing | Match the producer's output to the consumer's source or input path. Inspect the graph for visibility failures or cycles. |
 | Unexpected compiler arguments | Read `compile_commands.json` for the structured compiler command. Use `ninja -C DIR -t commands TARGET` to inspect the invoked commands. |
 | Ninja keeps regenerating | Check which manifests, directories, environment values, or templates are changing. Run Ninja again after a stable build and check for `no work to do`. |
-| CMake bootstrap reports an ABI mismatch | Match the CMake compiler to the installed SDKs. On Windows with the LLVM-MinGW SDKs, use Ninja and `LLVM_MINGW_ROOT`. |
+| Bootstrap reports an ABI mismatch | Match the compiler to the installed SDKs. On Windows with the LLVM-MinGW SDKs, use `--preset release-mingw` and `LLVM_MINGW_ROOT`. |
 
 In addition to `build.ninja`, generation writes `compile_commands.json`,
 `toolchains.json` and `config-env.stamp`. The last

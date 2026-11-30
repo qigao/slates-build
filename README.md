@@ -1,6 +1,6 @@
 # Slate
 
-`slate` resolves shared platform and compiler templates into a Ninja build. The repository includes a multi-module library, an independent SDK consumer, and a CTest fixture covering a mixed C/C++ build.
+`slate` resolves shared platform and compiler templates into a Ninja build. The repository is self-hosted with Slate + Ninja and includes a multi-module library, an independent SDK consumer, and a Python end-to-end qualification suite (`tests/native.py`).
 
 Start with the [Slate documentation site](https://qigao.github.io/slates-build/).
 See the [guide](docs/guide.md) for generation, installation, and test workflows and the
@@ -18,37 +18,20 @@ Download a CLI archive for your host from [GitHub Releases](https://github.com/q
 Extract it and put its `bin/` directory on `PATH`. Slate uses Ninja 1.10 or later
 and the compiler selected by your project's toolchain.
 
-Use CMake 3.27 or later, Ninja, a C11 compiler, and ABI-matched SDKs. Bootstrap links **SaltsBase 0.1.8**, **SaltsUtils 0.1.6**, and **CMeta 0.1.8**. [Native CI](.github/workflows/ci.yml) downloads and checks the [pinned SDK archives](.github/ci-inputs.json) before building and running CTest on Windows x64, Linux x64 and ARM64, and macOS ARM64.
+Build Slate itself directly with Slate and Ninja (zero CMake). Slate links **SaltsBase 0.1.8**, **SaltsUtils 0.1.6**, and **CMeta 0.1.8**. [Native CI](.github/workflows/ci.yml) downloads and checks the [pinned SDK archives and bootstrap Slate](.github/ci-inputs.json), runs a two-stage self-host build, executes `tests/native.py`, and packages `.zip`/`.tar.gz` and `.tar.zst` archives on Windows x64, Linux x64 and ARM64, and macOS ARM64.
 
-On Windows with LLVM-MinGW SDKs, set `SALTS_BASE_ROOT`, `SALTS_UTILS_ROOT`,
-`CMETA_ROOT`, and `LLVM_MINGW_ROOT` in the repository's `.env`. In VS Code,
-run **CMake: configure and build Slate**. Both steps load the bootstrap
-environment. Also set `SALTS_BASE_VERSION`, `SALTS_UTILS_VERSION`, and
-`CMETA_VERSION` to the exact SDK release numbers, without `v`; see
-[`.env.example`](.env.example). Configure runs a fresh Ninja configure in `out/bootstrap`, and
-build honors `CMAKE_BUILD_PARALLEL_LEVEL` when supplied. Relative paths resolve
-from the repository root, and parent environment values take precedence over
-`.env`.
+Set `SALTS_BASE_ROOT`, `SALTS_UTILS_ROOT`, `CMETA_ROOT`, and (on Windows) `LLVM_MINGW_ROOT` in `.env` (see [`.env.example`](.env.example)), then build and install with Slate:
 
-For a manual Windows bootstrap, run these commands in one PowerShell session
-from the repository root.
-
-```powershell
-$ErrorActionPreference = 'Stop'
-$compiler = & ./.vscode/load-env.ps1 -ForConfigure
-cmake --fresh -S . -B out/bootstrap -G Ninja "-DCMAKE_C_COMPILER=$compiler" -DCMAKE_BUILD_TYPE=Release
-cmake --build out/bootstrap --target slate
-ctest --test-dir out/bootstrap --output-on-failure
+```sh
+slate build --preset release-mingw
+slate install --preset release-mingw --components runtime --prefix out/install
 ```
 
-For direct CMake configuration, supply the SDK roots through the parent
-environment or set `SaltsBase_ROOT`, `SaltsUtils_ROOT`, and `CMeta_ROOT`
-with `-D`. Select a compiler that matches the SDK ABI.
-The three SDK version variables must also be present in the environment.
+On a brand-new platform with no prebuilt `slate` binary yet, run the zero-CMake cold bootstrapper:
 
-Use a fresh build directory when switching the compiler or installed SDKs.
-The Windows bootstrap places the SDK runtime DLLs next to the executable and
-includes them in the CMake installation.
+```sh
+python3 bootstrap.py
+```
 
 ## Generate a build
 
@@ -115,7 +98,7 @@ template. Set `templateDir` in a preset to use a different override directory.
 Relative paths resolve from the project root. Ninja detects additions, edits,
 and removals of active overrides.
 
-A standard `cmake --install` puts the executable in `bin/` and its templates
+A standard `slate install --components runtime` puts the executable in `bin/` and its templates
 in `share/slates/`. Slate locates that directory relative to its executable,
 so the installation can be copied or archived as one bundle. On Windows,
 keep the DLLs installed in `bin/`. On Linux and macOS, keep the bundled `lib/`

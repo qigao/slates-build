@@ -928,6 +928,10 @@ static void fs_usage(void) {
   puts("  compare FILE1 FILE2                       Exit 0 if byte-identical, 1 if different");
   puts("  sha256 FILE...                            Print lowercase SHA-256 digest(s)");
   puts("  sha256 --check [--dir D] [--file F] SUMS  Verify SHA256SUMS entries");
+  puts("  zstd [-l LEVEL] SRC DST                   Compress file with zstd");
+  puts("  unzstd SRC DST                            Decompress zstd file");
+  puts("  pack [--format F] [-C DIR] ARCHIVE PATH.. Create .tar/.tar.zst/.tar.gz/.zip archive");
+  puts("  unpack [--strip N] ARCHIVE DEST           Extract .tar/.tar.zst/.tar.gz/.zip archive");
 }
 
 static const char *resolve_destination(const char *src, const char *dst) {
@@ -1109,5 +1113,13 @@ int run_fs_command(int count, char **args) {
     }
     return EXIT_SUCCESS;
   }
+  if (same(op, "zstd"))
+    return run_fs_zstd_command(count, args, false);
+  if (same(op, "unzstd"))
+    return run_fs_zstd_command(count, args, true);
+  if (same(op, "pack"))
+    return run_fs_pack_command(count, args);
+  if (same(op, "unpack"))
+    return run_fs_unpack_command(count, args);
   failf("fs: unknown operation '{}'; see '" SLATE_NAME " fs --help'", op);
 }
