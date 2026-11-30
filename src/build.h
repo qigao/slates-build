@@ -215,7 +215,6 @@ struct Module {
   bool test_only;
   bool export_target;
   const char *export_version;
-  const char *cmake_target;
 };
 
 typedef struct BuildTemplate BuildTemplate;
@@ -318,7 +317,9 @@ void remove_tree(const char *path);
 void rename_path(const char *source, const char *destination);
 void touch_file(const char *path);
 void chmod_file(const char *path, int mode);
+int file_mode(const char *path);
 void create_symlink(const char *target, const char *link_path);
+const char *read_symlink(const char *link_path);
 void write_json(const char *path, const Json *json);
 void copy_file(const char *source, const char *destination);
 void copy_if_different(const char *source, const char *destination);
@@ -334,6 +335,9 @@ typedef struct {
 } ResolvedTool;
 int run_env_command(int count, char **args);
 int run_fs_command(int count, char **args);
+int run_fs_zstd_command(int count, char **args, bool decompress);
+int run_fs_pack_command(int count, char **args);
+int run_fs_unpack_command(int count, char **args);
 int run_exec_command(int count, char **args);
 int run_which_command(int count, char **args);
 int run_host_command(int count, char **args);

@@ -1,0 +1,782 @@
+#!/usr/bin/env python3
+"""End-to-end native qualification suite for Slate (zero CMake dependency)."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+
+def norm(p: Path | str) -> str:
+    return str(p).replace("\\", "/")
+
+
+def run_at(
+    cwd: Path,
+    args: list[str],
+    *,
+    env: dict[str, str] | None = None,
+    expect_fail: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(
+        args,
+        cwd=str(cwd),
+        env=env,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+    )
+    combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    if expect_fail is not None:
+        if proc.returncode == 0 or expect_fail not in combined:
+            raise AssertionError(
+                f"Expected failure containing {expect_fail!r} for {args}\n"
+                f"rc={proc.returncode}\nstdout={proc.stdout}\nstderr={proc.stderr}"
+            )
+    elif proc.returncode != 0:
+        raise AssertionError(
+            f"Command failed (rc={proc.returncode}): {args}\n"
+            f"cwd={cwd}\nstdout={proc.stdout}\nstderr={proc.stderr}"
+        )
+    return proc
+
+
+def detect_host() -> tuple[str, str, str]:
+    sysname = platform.system().lower()
+    if sysname == "darwin":
+        host_os = "macos"
+    elif sysname == "windows":
+        host_os = "windows"
+    elif sysname == "linux":
+        host_os = "linux"
+    else:
+        raise RuntimeError(f"Unsupported host OS: {sysname}")
+    mach = platform.machine().lower()
+    if mach in ("amd64", "x86_64"):
+        host_arch = "x64"
+    elif mach in ("aarch64", "arm64"):
+        host_arch = "arm64"
+    else:
+        host_arch = mach
+    exe = ".exe" if host_os == "windows" else ""
+    return host_os, host_arch, exe
+
+
+def write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def write_json(path: Path, data: object) -> None:
+    write_text(path, json.dumps(data, indent=2) + "\n")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Slate end-to-end native test suite")
+    parser.add_argument("--builder", required=True, help="Path to slate executable under test")
+    parser.add_argument("--cc", required=True, help="C compiler path")
+    parser.add_argument("--cxx", default="", help="C++ compiler path (inferred from --cc if omitted)")
+    parser.add_argument("--ar", required=True, help="Archiver path")
+    parser.add_argument("--driver", default="", help="Toolchain driver (llvm-mingw|clang|gcc|msvc)")
+    parser.add_argument("--install-tree", default="", help="Installed Slate prefix for relocation test")
+    parser.add_argument("--work", default="", help="Working fixture directory (Unicode path tested)")
+    ns = parser.parse_args()
+
+    host_os, host_arch, exe = detect_host()
+    path_sep = ";" if host_os == "windows" else ":"
+    builder = Path(ns.builder).resolve()
+    cc = Path(ns.cc)
+    if ns.cxx:
+        cxx = Path(ns.cxx)
+    else:
+        name = cc.name
+        if "clang" in name and "++" not in name:
+            cxx = cc.with_name(name.replace("clang", "clang++", 1))
+        elif name in ("gcc", "gcc.exe"):
+            cxx = cc.with_name(name.replace("gcc", "g++", 1))
+        else:
+            cxx = cc
+    ar = Path(ns.ar)
+
+    if ns.driver:
+        driver = ns.driver
+    elif host_os == "windows" and "mingw" in cc.name.lower():
+        driver = "llvm-mingw"
+    elif "cl.exe" == cc.name.lower():
+        driver = "msvc"
+    elif "clang" in cc.name.lower():
+        driver = "clang"
+    else:
+        driver = "gcc"
+
+    ld = cc.with_name("link.exe") if driver == "msvc" else cxx
+
+    temp_ctx = None
+    if ns.work:
+        work = Path(ns.work).resolve()
+        if work.exists():
+            shutil.rmtree(work)
+        work.mkdir(parents=True, exist_ok=True)
+    else:
+        temp_ctx = tempfile.TemporaryDirectory(prefix="slate-fixture-中文-")
+        work = Path(temp_ctx.name) / "fixture 中文 with spaces"
+        work.mkdir(parents=True, exist_ok=True)
+
+    try:
+        native_cfg = {
+            "env": ["SLATE_TEST_CC"],
+            "platforms": {
+                "native": {
+                    "os": host_os,
+                    "arch": host_arch,
+                    "toolchains": [
+                        {"id": "missing", "vcpkgTriplet": "fixture-triplet"},
+                        {"id": "native", "vcpkgTriplet": "fixture-triplet"},
+                    ],
+                }
+            },
+            "toolchains": {
+                "missing": {
+                    "driver": driver,
+                    "cc": "nonexistent-slate-compiler",
+                    "cxx": "nonexistent-slate-compiler",
+                    "ar": "nonexistent-slate-ar",
+                    "ld": "nonexistent-slate-ld",
+                },
+                "native": {
+                    "driver": driver,
+                    "cc": "${envPath:SLATE_TEST_CC}",
+                    "cxx": norm(cxx),
+                    "ar": norm(ar),
+                    "ld": norm(ld),
+                },
+            },
+        }
+        write_json(work / "config" / "native.json", native_cfg)
+        write_text(work / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
+
+        # ---- 1. Core multi-module build, preTasks, shared lib, tests, regeneration ----
+        write_json(
+            work / "slate.json",
+            {
+                "version": "1.2.3",
+                "include": ["config/native.json"],
+                "defaultPreset": "debug",
+                "modules": ["modules/math", "modules/shared", "apps/test"],
+                "presets": {
+                    "debug": {
+                        "config": "debug",
+                        "cStd": "c11",
+                        "cxxStd": "c++17",
+                        "tests": True,
+                        "options": {"optimization": "none", "debugInfo": "full"},
+                        "testEnvironment": ["SLATE_GLOBAL_ENV=from-preset"],
+                    },
+                    "no-tests": {
+                        "inherits": "debug",
+                        "tests": False,
+                    },
+                },
+            },
+        )
+        write_text(
+            work / "modules" / "math" / "include" / "math_api.h",
+            "#pragma once\nint math_add(int a, int b);\n",
+        )
+        write_text(
+            work / "modules" / "math" / "math.c",
+            '#include "math_api.h"\n#include "gen_const.h"\n'
+            "int math_add(int a, int b) { return a + b + GEN_OFFSET; }\n",
+        )
+        write_text(
+            work / "modules" / "math" / "gen_const.h.mustache",
+            "#define GEN_OFFSET {{offset}}\n",
+        )
+        write_json(work / "modules" / "math" / "gen_const.json", {"offset": 10})
+        write_json(
+            work / "modules" / "math" / "module.json",
+            {
+                "name": "math",
+                "kind": "static",
+                "sources": {"files": ["math.c"]},
+                "preTasks": [
+                    {
+                        "name": "gen_const",
+                        "builtin": "mustache",
+                        "template": "gen_const.h.mustache",
+                        "data": "gen_const.json",
+                        "outputs": ["$builddir/gen/gen_const.h"],
+                    }
+                ],
+                "public": {"includeDirs": ["include"]},
+                "private": {"includeDirs": ["$builddir/gen"]},
+                "install": {
+                    "exportTarget": True,
+                    "headers": [{"from": "include", "to": "include"}],
+                },
+            },
+        )
+
+        export_macro = (
+            "__declspec(dllexport)"
+            if host_os == "windows"
+            else '__attribute__((visibility("default")))'
+        )
+        write_text(
+            work / "modules" / "shared" / "include" / "shared_api.h",
+            f"#pragma once\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n"
+            f"int shared_value(void);\n"
+            f"#ifdef __cplusplus\n}}\n#endif\n",
+        )
+        write_text(
+            work / "modules" / "shared" / "shared.c",
+            f'#include "shared_api.h"\n#include "math_api.h"\n'
+            f"{export_macro} int shared_value(void) {{ return math_add(12, 12); }}\n",
+        )
+        write_json(
+            work / "modules" / "shared" / "module.json",
+            {
+                "name": "shared",
+                "kind": "shared",
+                "sources": {"files": ["shared.c"]},
+                "public": {"includeDirs": ["include"]},
+                "private": {"deps": ["math"]},
+                "install": {
+                    "exportTarget": True,
+                    "headers": [{"from": "include", "to": "include"}],
+                },
+            },
+        )
+
+        write_text(
+            work / "apps" / "test" / "main.cpp",
+            '#include "shared_api.h"\n'
+            "#include <cstdio>\n#include <cstdlib>\n#include <cstring>\n"
+            "int main(int argc, char **argv) {\n"
+            '  const char *g = std::getenv("SLATE_GLOBAL_ENV");\n'
+            '  const char *l = std::getenv("SLATE_LOCAL_ENV");\n'
+            '  if (!g || std::strcmp(g, "from-preset") != 0) return 2;\n'
+            '  if (!l || std::strcmp(l, "literal;with=separators") != 0) return 3;\n'
+            '  if (argc >= 2 && std::strcmp(argv[1], "--exit7") == 0) return 7;\n'
+            "  return shared_value() == 34 ? 0 : 1;\n"
+            "}\n",
+        )
+        write_json(
+            work / "apps" / "test" / "module.json",
+            {
+                "name": "test_app",
+                "kind": "executable",
+                "sources": {"files": ["main.cpp"]},
+                "private": {"deps": ["shared"]},
+                "test": {
+                    "name": "fixture.cpp",
+                    "environment": ["SLATE_LOCAL_ENV=literal;with=separators"],
+                    "labels": ["unit", "cpp"],
+                },
+            },
+        )
+
+        # Doctor, Graph (DOT + JSON), Build, Run, Test, Install
+        doc = run_at(work, [str(builder), "doctor", "--targets", "test_app"])
+        assert "skipped missing" in doc.stdout and "fixture-triplet" in doc.stdout
+
+        gjson = run_at(work, [str(builder), "graph", "--format", "json"])
+        gdata = json.loads(gjson.stdout)
+        target_names = {t["name"] for t in gdata["targets"]}
+        assert {"math", "shared", "test_app"} <= target_names
+
+        run_at(work, [str(builder), "gen", "--explain", "test_app"])
+        run_at(work, [str(builder), "build", "--target", "test_app"])
+        test_out = run_at(work, [str(builder), "test", "--label", "unit"])
+        assert "PASS fixture.cpp" in test_out.stdout
+
+        # Forwarded args + --accept-exit
+        run_at(
+            work,
+            [str(builder), "test", "--filter", "fixture.cpp", "--accept-exit", "7", "--", "--exit7"],
+        )
+        run_at(
+            work,
+            [str(builder), "test", "--filter", "fixture.cpp", "--", "--exit7"],
+            expect_fail="exit 7",
+        )
+
+        # Install + SDK pkg.json/.pc export + consumption
+        stage = work / "stage-sdk"
+        run_at(
+            work,
+            [str(builder), "install", "--target", "shared", "--prefix", norm(stage)],
+        )
+        pkg_json = stage / "share" / "slate" / "shared" / "pkg.json"
+        pkg_pc = stage / "lib" / "pkgconfig" / "shared.pc"
+        assert pkg_json.is_file(), f"Missing {pkg_json}"
+        assert pkg_pc.is_file(), f"Missing {pkg_pc}"
+        pkg_data = json.loads(pkg_json.read_text(encoding="utf-8"))
+        assert pkg_data["version"] == "1.2.3"
+
+        # Verify cmakeTarget is rejected (removed in v0.1.18)
+        bad_cmake_root = work / "bad-cmake-target"
+        write_json(bad_cmake_root / "config" / "native.json", native_cfg)
+        write_text(bad_cmake_root / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
+        write_json(
+            bad_cmake_root / "slate.json",
+            {
+                "include": ["config/native.json"],
+                "defaultPreset": "debug",
+                "modules": ["lib"],
+                "presets": {"debug": {"config": "debug", "cStd": "c11"}},
+            },
+        )
+        write_text(bad_cmake_root / "lib" / "a.c", "int f(void) { return 1; }\n")
+        write_json(
+            bad_cmake_root / "lib" / "module.json",
+            {
+                "name": "a",
+                "kind": "static",
+                "sources": {"files": ["a.c"]},
+                "install": {"exportTarget": True, "cmakeTarget": "Pkg::A"},
+            },
+        )
+        run_at(
+            bad_cmake_root,
+            [str(builder), "gen"],
+            expect_fail="unsupported field 'cmakeTarget'",
+        )
+
+        # Consume exported SDK via provider: "salts"
+        consumer = work / "sdk-consumer"
+        write_json(consumer / "config" / "native.json", native_cfg)
+        write_text(consumer / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
+        write_json(
+            consumer / "slate.json",
+            {
+                "include": ["config/native.json"],
+                "defaultPreset": "debug",
+                "modules": ["app"],
+                "presets": {"debug": {"config": "debug", "cStd": "c11", "tests": True}},
+            },
+        )
+        write_text(
+            consumer / "app" / "main.c",
+            '#include "shared_api.h"\nint main(void) { return shared_value() == 34 ? 0 : 1; }\n',
+        )
+        write_json(
+            consumer / "app" / "module.json",
+            {
+                "targets": {
+                    "ext_shared": {
+                        "kind": "external",
+                        "package": {"provider": "salts", "file": norm(pkg_json)},
+                    },
+                    "consumer_app": {
+                        "kind": "executable",
+                        "sources": {"files": ["main.c"]},
+                        "private": {"deps": ["ext_shared"]},
+                        "test": {"name": "consume.sdk"},
+                    },
+                }
+            },
+        )
+        run_at(consumer, [str(builder), "test", "--target", "consumer_app"])
+
+        # ---- 2. Relocated install tree template verification ----
+        if ns.install_tree:
+            inst = Path(ns.install_tree).resolve()
+            reloc = work / "relocated prefix"
+            shutil.copytree(inst, reloc)
+            tpl = reloc / "share" / "slates" / "build.ninja.j2"
+            tpl.write_text(
+                tpl.read_text(encoding="utf-8") + "\n# Rendered from relocated bundle\n",
+                encoding="utf-8",
+            )
+            reloc_bin = reloc / "bin" / f"slate{exe}"
+            reloc_out = work / "reloc-build"
+            run_at(
+                work,
+                [str(reloc_bin), "gen", "--target", "math", "--build-dir", norm(reloc_out)],
+            )
+            ninja_txt = (reloc_out / "build.ninja").read_text(encoding="utf-8")
+            assert "# Rendered from relocated bundle" in ninja_txt
+
+        # ---- 3. Standalone `slate fs` operations (including zstd, unzstd, pack, unpack) ----
+        fs_work = work / "fs-ops"
+        run_at(work, [str(builder), "fs", "mkdir", norm(fs_work / "nested" / "sub")])
+        run_at(work, [str(builder), "fs", "write", norm(fs_work / "a.txt"), "hello slate\n"])
+        cat_out = run_at(work, [str(builder), "fs", "cat", norm(fs_work / "a.txt")])
+        assert cat_out.stdout == "hello slate\n"
+
+        run_at(work, [str(builder), "fs", "copy", norm(fs_work / "a.txt"), norm(fs_work / "b.txt")])
+        run_at(work, [str(builder), "fs", "compare", norm(fs_work / "a.txt"), norm(fs_work / "b.txt")])
+        run_at(work, [str(builder), "fs", "copy-if-different", norm(fs_work / "a.txt"), norm(fs_work / "b.txt")])
+        run_at(work, [str(builder), "fs", "write", norm(fs_work / "c.txt"), "different"])
+        run_at(
+            work,
+            [str(builder), "fs", "compare", norm(fs_work / "a.txt"), norm(fs_work / "c.txt")],
+            expect_fail="",
+        )
+        run_at(work, [str(builder), "fs", "copy-dir", norm(fs_work / "nested"), norm(fs_work / "copied")])
+        run_at(work, [str(builder), "fs", "mv", norm(fs_work / "c.txt"), norm(fs_work / "d.txt")])
+        assert not (fs_work / "c.txt").exists() and (fs_work / "d.txt").is_file()
+        run_at(work, [str(builder), "fs", "touch", norm(fs_work / "empty.txt")])
+        assert (fs_work / "empty.txt").is_file()
+        run_at(work, [str(builder), "fs", "chmod", "0644", norm(fs_work / "d.txt")])
+
+        # sha256 + --check
+        sha_out = run_at(work, [str(builder), "fs", "sha256", norm(fs_work / "a.txt")])
+        expected_hash = hashlib.sha256(b"hello slate\n").hexdigest()
+        assert sha_out.stdout.startswith(expected_hash)
+        write_text(fs_work / "SHA256SUMS", f"{expected_hash}  a.txt\n")
+        run_at(work, [str(builder), "fs", "sha256", "--check", norm(fs_work / "SHA256SUMS")])
+
+        # zstd / unzstd
+        payload = b"Slate zstd & deflate test payload! " * 400 + bytes(range(256))
+        (fs_work / "payload.bin").write_bytes(payload)
+        run_at(work, [str(builder), "fs", "zstd", "-l", "3", norm(fs_work / "payload.bin"), norm(fs_work / "payload.zst")])
+        run_at(work, [str(builder), "fs", "unzstd", norm(fs_work / "payload.zst"), norm(fs_work / "payload.out")])
+        assert (fs_work / "payload.out").read_bytes() == payload
+
+        # pack / unpack (.tar, .tar.zst, .tar.gz, .zip) + stdlib interop + --strip
+        arc_src = fs_work / "arc-stage" / "pkg"
+        (arc_src / "sub" / "中文 dir").mkdir(parents=True)
+        (arc_src / "sub" / "中文 dir" / "blob.bin").write_bytes(payload)
+        (arc_src / "empty.dat").write_bytes(b"")
+        (arc_src / "note.txt").write_text("arc-ok\n", encoding="utf-8")
+        if host_os != "windows":
+            sh_file = arc_src / "run.sh"
+            sh_file.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            os.chmod(sh_file, 0o755)
+            os.symlink("note.txt", arc_src / "note_link.txt")
+
+        for ext in [".tar", ".tar.zst", ".tar.gz", ".zip"]:
+            arc_file = fs_work / f"bundle{ext}"
+            run_at(
+                work,
+                [
+                    str(builder),
+                    "fs",
+                    "pack",
+                    "-C",
+                    norm(fs_work / "arc-stage"),
+                    norm(arc_file),
+                    "pkg",
+                ],
+            )
+            dest = fs_work / ("unpacked_" + ext.replace(".", "_"))
+            run_at(work, [str(builder), "fs", "unpack", norm(arc_file), norm(dest)])
+            assert (dest / "pkg" / "sub" / "中文 dir" / "blob.bin").read_bytes() == payload
+            assert (dest / "pkg" / "empty.dat").read_bytes() == b""
+            assert (dest / "pkg" / "note.txt").read_text(encoding="utf-8") == "arc-ok\n"
+            if host_os != "windows":
+                assert (os.stat(dest / "pkg" / "run.sh").st_mode & 0o111) != 0
+                assert os.path.islink(dest / "pkg" / "note_link.txt")
+
+            # --strip 1
+            stripped = fs_work / ("stripped_" + ext.replace(".", "_"))
+            run_at(
+                work,
+                [str(builder), "fs", "unpack", "--strip", "1", norm(arc_file), norm(stripped)],
+            )
+            assert (stripped / "note.txt").read_text(encoding="utf-8") == "arc-ok\n"
+
+            # Verify stdlib interoperability for tar, tar.gz, zip
+            if ext == ".tar.gz":
+                with tarfile.open(arc_file, "r:gz") as tf:
+                    f = tf.extractfile("pkg/sub/中文 dir/blob.bin")
+                    assert f is not None and f.read() == payload
+            elif ext == ".zip":
+                with zipfile.ZipFile(arc_file, "r") as zf:
+                    assert zf.read("pkg/sub/中文 dir/blob.bin") == payload
+
+        # Security: reject path traversal in zip and tar
+        evil_zip = fs_work / "evil.zip"
+        with zipfile.ZipFile(evil_zip, "w") as zf:
+            zf.writestr("../escape.txt", "nope")
+        run_at(
+            work,
+            [str(builder), "fs", "unpack", norm(evil_zip), norm(fs_work / "evil-out")],
+            expect_fail="path traversal",
+        )
+
+        # rm / rm -rf
+        run_at(work, [str(builder), "fs", "rm", norm(fs_work / "missing.txt")], expect_fail="does not exist")
+        run_at(work, [str(builder), "fs", "rm", norm(fs_work / "copied")], expect_fail="is a directory")
+        run_at(work, [str(builder), "fs", "rm", "-f", norm(fs_work / "missing.txt")])
+        run_at(work, [str(builder), "fs", "rm", "-rf", norm(fs_work / "copied"), norm(fs_work / "nested")])
+        assert not (fs_work / "copied").exists()
+
+        # ---- 4. `slate host`, `slate which`, `slate env`, `slate exec`, `HostTool`, `slate clean` ----
+        host_out = run_at(work, [str(builder), "host"]).stdout.strip()
+        assert host_out == f"{host_os}-{host_arch}", f"host={host_out}"
+        assert run_at(work, [str(builder), "host", "--os"]).stdout.strip() == host_os
+        assert run_at(work, [str(builder), "host", "--arch"]).stdout.strip() == host_arch
+        assert run_at(work, [str(builder), "host", "--exe"]).stdout.strip() == exe
+        assert run_at(work, [str(builder), "which", "ninja"]).stdout.strip()
+
+        env_proj = work / "env-tools"
+        write_json(env_proj / "native.json", native_cfg)
+        write_text(env_proj / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
+        write_text(
+            env_proj / "src" / "env_probe.c",
+            """#define _CRT_SECURE_NO_WARNINGS
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+static const char *val(const char *k) {
+  const char *v = getenv(k);
+  return v ? v : "<unset>";
+}
+#ifdef _WIN32
+int wmain(int argc, wchar_t **argv) {
+  if (argc == 3 && wcscmp(argv[1], L"--write") == 0) {
+    FILE *f = _wfopen(argv[2], L"wb");
+    if (!f) return 2;
+    fprintf(f, "SET=%s\\nLIST=%s\\n", val("SLATE_TOOL_SET"), val("SLATE_TOOL_LIST"));
+    fclose(f);
+    return 0;
+  }
+  printf("SET=%s|LIST=%s|UNSET=%s|CLEAN=%s\\n",
+         val("SLATE_TOOL_SET"), val("SLATE_TOOL_LIST"),
+         val("SLATE_TO_UNSET"), val("SLATE_CLEAN_ONLY"));
+  if (argc == 2 && wcscmp(argv[1], L"--check-test") == 0) {
+    if (strcmp(val("SLATE_TOOL_SET"), "overridden") != 0) return 11;
+    if (strcmp(val("SLATE_TOOL_KEEP"), "from-tool") != 0) return 12;
+  }
+  return 0;
+}
+#else
+int main(int argc, char **argv) {
+  if (argc == 3 && strcmp(argv[1], "--write") == 0) {
+    FILE *f = fopen(argv[2], "wb");
+    if (!f) return 2;
+    fprintf(f, "SET=%s\\nLIST=%s\\n", val("SLATE_TOOL_SET"), val("SLATE_TOOL_LIST"));
+    fclose(f);
+    return 0;
+  }
+  printf("SET=%s|LIST=%s|UNSET=%s|CLEAN=%s\\n",
+         val("SLATE_TOOL_SET"), val("SLATE_TOOL_LIST"),
+         val("SLATE_TO_UNSET"), val("SLATE_CLEAN_ONLY"));
+  if (argc == 2 && strcmp(argv[1], "--check-test") == 0) {
+    if (strcmp(val("SLATE_TOOL_SET"), "overridden") != 0) return 11;
+    if (strcmp(val("SLATE_TOOL_KEEP"), "from-tool") != 0) return 12;
+  }
+  return 0;
+}
+#endif
+""",
+        )
+        write_json(
+            env_proj / "src" / "module.json",
+            {
+                "targets": {
+                    "env_probe": {
+                        "kind": "executable",
+                        "sources": {"files": ["env_probe.c"]},
+                        "variants": [
+                            {
+                                "when": {"os": "windows", "driver": ["clang", "gcc", "llvm-mingw"]},
+                                "private": {"linkFlags": ["-municode"]},
+                            }
+                        ],
+                    }
+                }
+            },
+        )
+        write_json(
+            env_proj / "slate.json",
+            {
+                "include": ["native.json"],
+                "defaultPreset": "debug",
+                "modules": ["src"],
+                "presets": {"debug": {"config": "debug", "cStd": "c11", "tests": True}},
+            },
+        )
+        run_at(env_proj, [str(builder), "build", "--target", "env_probe", "--build-dir", "probe-build"])
+        probe_exe = env_proj / "probe-build" / "bin" / f"env_probe{exe}"
+
+        sub_env = os.environ.copy()
+        sub_env["SLATE_TO_UNSET"] = "present"
+        sub_env["SLATE_TOOL_LIST"] = "base"
+        env_out = run_at(
+            env_proj,
+            [
+                str(builder),
+                "env",
+                "--set",
+                "SLATE_TOOL_SET=direct",
+                "--prepend",
+                "SLATE_TOOL_LIST=front",
+                "--append",
+                "SLATE_TOOL_LIST=back",
+                "--unset",
+                "SLATE_TO_UNSET",
+                "--",
+                str(probe_exe),
+            ],
+            env=sub_env,
+        ).stdout
+        assert env_out == f"SET=direct|LIST=front{path_sep}base{path_sep}back|UNSET=<unset>|CLEAN=<unset>\n", env_out
+
+        clean_out = run_at(
+            env_proj,
+            [str(builder), "env", "--clean", "--set", "SLATE_CLEAN_ONLY=yes", "--", str(probe_exe)],
+            env=sub_env,
+        ).stdout
+        assert clean_out == "SET=<unset>|LIST=<unset>|UNSET=<unset>|CLEAN=yes\n", clean_out
+
+        # HostTool preTask env + copy_if_different + test.tool
+        env_consumer = work / "env-consumer"
+        write_json(env_consumer / "native.json", native_cfg)
+        write_text(env_consumer / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
+        write_json(
+            env_consumer / "slate.json",
+            {
+                "include": ["native.json"],
+                "defaultPreset": "debug",
+                "modules": ["src"],
+                "tools": {
+                    "probe_tool": {
+                        "program": norm(probe_exe),
+                        "env": {"SLATE_TOOL_SET": "from-tool", "SLATE_TOOL_KEEP": "from-tool"},
+                        "envPrepend": {"SLATE_TOOL_LIST": ["first", "second"]},
+                        "envAppend": {"SLATE_TOOL_LIST": ["last"]},
+                    }
+                },
+                "presets": {"debug": {"config": "debug", "cStd": "c11", "tests": True}},
+            },
+        )
+        write_json(
+            env_consumer / "src" / "module.json",
+            {
+                "targets": {
+                    "gen_env": {
+                        "kind": "header_only",
+                        "preTasks": [
+                            {
+                                "name": "emit_env",
+                                "tool": "probe_tool",
+                                "args": ["--write", "$builddir/env/out.txt"],
+                                "outputs": ["$builddir/env/out.txt"],
+                            },
+                            {
+                                "name": "copy_env",
+                                "builtin": "copy_if_different",
+                                "inputs": ["$builddir/env/out.txt"],
+                                "outputs": ["$builddir/env/out.copy.txt"],
+                            },
+                        ],
+                    },
+                    "probe_test": {
+                        "kind": "header_only",
+                        "test": {
+                            "tool": "probe_tool",
+                            "args": ["--check-test"],
+                            "environment": ["SLATE_TOOL_SET=overridden"],
+                        },
+                    },
+                }
+            },
+        )
+        run_at(env_consumer, [str(builder), "build", "--target", "gen_env", "--build-dir", "out-env"], env=sub_env)
+        emitted = (env_consumer / "out-env" / "env" / "out.copy.txt").read_text(encoding="utf-8")
+        assert emitted == f"SET=from-tool\nLIST=first{path_sep}second{path_sep}base{path_sep}last\n", emitted
+        run_at(env_consumer, [str(builder), "test", "--target", "probe_test", "--build-dir", "out-env"], env=sub_env)
+
+        # `slate exec` without loading modules or compilers
+        exec_proj = work / "exec-only"
+        (exec_proj / "subdir").mkdir(parents=True)
+        write_json(
+            exec_proj / "broken-mod" / "module.json",
+            {"kind": "header_only", "public": {"requiredIncludeDirs": ["nonexistent-sdk-dir"]}},
+        )
+        write_text(exec_proj / ".env", "EXEC_TAG=from-dotenv\n")
+        write_json(
+            exec_proj / "slate.json",
+            {
+                "env": ["EXEC_TAG"],
+                "modules": ["broken-mod"],
+                "tools": {
+                    "base_probe": {
+                        "program": norm(probe_exe),
+                        "description": "Base probe tool",
+                        "cwd": "$root/subdir",
+                        "env": {"SLATE_TOOL_SET": "${env:EXEC_TAG}"},
+                        "variants": [
+                            {"when": {"os": host_os}, "envPrepend": {"SLATE_TOOL_LIST": ["var-os"]}},
+                            {"when": {"os": "nonexistent-os"}, "env": {"SLATE_TOOL_SET": "wrong-os"}},
+                        ],
+                    },
+                    "composed_probe": {
+                        "tool": "base_probe",
+                        "description": "Composed probe tool",
+                        "envAppend": {"SLATE_TOOL_LIST": ["composed-tail"]},
+                    },
+                    "pipeline_steps": {
+                        "description": "Multi-step fs + probe pipeline",
+                        "steps": [
+                            {
+                                "program": norm(builder),
+                                "args": ["fs", "write", "$root/subdir/step.txt", "step-ok"],
+                            },
+                            {
+                                "tool": "base_probe",
+                                "args": ["--write", "$root/subdir/probe.out"],
+                            },
+                        ],
+                    },
+                    "cycle_a": {"tool": "cycle_b"},
+                    "cycle_b": {"tool": "cycle_a"},
+                },
+            },
+        )
+        list_out = run_at(work, [str(builder), "exec", "--root", str(exec_proj), "--list"]).stdout
+        assert "base_probe  Base probe tool" in list_out
+        assert "composed_probe  Composed probe tool" in list_out
+        comp_out = run_at(work, [str(builder), "exec", "--root", str(exec_proj), "composed_probe"]).stdout
+        assert comp_out == f"SET=from-dotenv|LIST=var-os{path_sep}composed-tail|UNSET=<unset>|CLEAN=<unset>\n", comp_out
+        run_at(work, [str(builder), "exec", "--root", str(exec_proj), "pipeline_steps"])
+        assert (exec_proj / "subdir" / "step.txt").read_text(encoding="utf-8") == "step-ok"
+        assert (exec_proj / "subdir" / "probe.out").read_text(encoding="utf-8") == "SET=from-dotenv\nLIST=var-os\n"
+        run_at(work, [str(builder), "exec", "--root", str(exec_proj), "cycle_a"], expect_fail="tool reference cycle")
+        run_at(
+            work,
+            [str(builder), "exec", "--root", str(exec_proj), "pipeline_steps", "--", "extra"],
+            expect_fail="not supported on multi-step tools",
+        )
+
+        # `slate clean` and `slate clean --all`
+        assert probe_exe.is_file()
+        run_at(env_proj, [str(builder), "clean", "--build-dir", "probe-build"])
+        assert not probe_exe.exists() and (env_proj / "probe-build" / "build.ninja").is_file()
+        run_at(env_proj, [str(builder), "clean", "--all", "--build-dir", "probe-build"])
+        assert not (env_proj / "probe-build").exists()
+        run_at(
+            env_proj,
+            [str(builder), "clean", "--root", str(env_proj), "--build-dir", "."],
+            expect_fail="refusing to clean the project root",
+        )
+
+        # `slate tool list`
+        tool_out = run_at(work, [str(builder), "tool", "list"]).stdout
+        assert "targets" in tool_out
+
+        print("ALL SLATE NATIVE QUALIFICATION TESTS PASSED!")
+        return 0
+    finally:
+        if temp_ctx is not None:
+            temp_ctx.cleanup()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

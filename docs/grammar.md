@@ -38,7 +38,7 @@ EnvOption   = Arg("--set", String) | Arg("--unset", String)
 Fs          = "fs", FsOp, { ShellArgument } ;
 FsOp        = "mkdir" | "copy" | "copy-if-different" | "copy-dir" | "rm"
             | "mv" | "touch" | "chmod" | "symlink" | "cat" | "write"
-            | "compare" | "sha256" ;
+            | "compare" | "sha256" | "zstd" | "unzstd" | "pack" | "unpack" ;
 Which       = "which", ShellArgument, { ShellArgument } ;
 Host        = "host", [ "--rid" | "--os" | "--arch" | "--exe" ] ;
 
@@ -461,7 +461,6 @@ selected source list. `header_only` and `prebuilt` have no compiled sources.
 InstallMappings = record {
   "headers"?: list(InstallMapping); "assets"?: list(InstallMapping);
   "exportTarget"?: Boolean; "version"?: Identifier;
-  "cmakeTarget"?: String;
 };
 InstallMapping = record { "from": Path; "to": String; };
 ```
@@ -484,11 +483,6 @@ Exported include directories and explicit library paths must resolve to
 installed files. Static exports include their link dependencies. Install
 `runtime,dev` together when consuming a shared library and its runtime files.
 Matching variants override `exportTarget` and `version` independently.
-An exported library may declare `cmakeTarget: "Package::Target"` to install
-an imported CMake target under `lib/cmake/Package/<name>-target.cmake`.
-Its usage and installed paths come from the same SDK export graph. The project
-owns the package entry point that includes these files; this does not create
-a second project build definition.
 `outputPrefix` applies to `shared` and `cmeta_plugin` and may be empty.
 Source extensions are `.c`, `.cc`, `.cpp`, `.cxx`, `.C`, and `.cu`. GNU-style
 drivers also accept Objective-C `.m` and selected `.c` files listed under
@@ -712,7 +706,6 @@ paths resolve and validate them according to their own rules. Relative
 toolchain paths, `buildDir`, and `templateDir` use the project root. Relative
 module paths use the module directory. Use absolute environment paths when
 sharing a portable setting across modules or passing it to a child process.
-The CMake bootstrap reads its SDK path keys separately.
 
 `compilePoolDepth` limits concurrent compilation to an integer from 1 to 1024.
 The default has no compile pool limit. `options.cFlags` and `options.cxxFlags`
@@ -778,5 +771,5 @@ ArtifactNames = record {
 };
 ```
 
-The [end-to-end fixture](https://github.com/qigao/slates-build/blob/main/tests/native.cmake)
-exercises manifest parsing, generation, Ninja execution, regeneration, and `slate test`.
+The [end-to-end fixture](https://github.com/qigao/slates-build/blob/main/tests/native.py)
+exercises manifest parsing, generation, Ninja execution, regeneration, archives, and `slate test`.

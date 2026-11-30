@@ -20,42 +20,78 @@ jobs:
           - runner: windows-2025
             profile: windows-llvm-mingw-x64
             platform: windows-x64
+            preset: release-mingw
+            compiler: llvm-mingw
           - runner: ubuntu-24.04
             profile: linux-clang-x64
             platform: linux-x64
+            preset: release
+            compiler: clang
           - runner: ubuntu-24.04-arm
             profile: linux-clang-arm64
             platform: linux-arm64
+            preset: release
+            compiler: clang
           - runner: macos-15
             profile: macos-clang-arm64
             platform: macos-arm64
+            preset: release
+            compiler: clang
     steps:
       - uses: actions/checkout@v4
-      - name: Restore pinned SDKs
+      - name: Restore pinned SDKs and bootstrap Slate
         shell: pwsh
         run: ./.github/restore-sdks.ps1 -Profile '${{ matrix.profile }}'
-      - name: Configure
+      - name: Prepare Linux llvm-ar
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! command -v llvm-ar >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y llvm
+          fi
+      - name: Prepare macOS llvm-ar
+        if: runner.os == 'macOS'
         shell: pwsh
         run: |
-          $compiler = $env:CC
-          if (-not $compiler) {
-            $compiler = (Get-Command clang -CommandType Application | Select-Object -First 1).Source
-          }
-          $options = @("-DCMAKE_C_COMPILER=$compiler")
-          if ($IsMacOS) {
-            $llvm = brew --prefix llvm@18
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $archiver = Join-Path $llvm 'bin/llvm-ar'
-            if (-not (Test-Path -LiteralPath $archiver -PathType Leaf)) { throw "Missing $archiver." }
-            $options += "-DCMAKE_AR=$archiver"
-            Add-Content -LiteralPath $env:GITHUB_PATH -Value (Split-Path $archiver -Parent) -Encoding utf8
-          }
-          cmake -S . -B out/ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON @options
-      - name: Build
-        run: cmake --build out/ci --parallel
-      - name: Test
-        run: ctest --test-dir out/ci --output-on-failure --no-tests=error
-      - name: Package and verify the relocated CLI
+          $llvm = brew --prefix llvm@18
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archiver = Join-Path $llvm 'bin/llvm-ar'
+          if (-not (Test-Path -LiteralPath $archiver -PathType Leaf)) { throw "Missing $archiver." }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Split-Path $archiver -Parent) -Encoding utf8
+      - name: Stage-1 build and install with bootstrap Slate
+        shell: pwsh
+        run: |
+          & $env:BOOTSTRAP_SLATE build --preset '${{ matrix.preset }}' --compiler '${{ matrix.compiler }}' --build-dir out/ci-stage1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:BOOTSTRAP_SLATE install --preset '${{ matrix.preset }}' --compiler '${{ matrix.compiler }}' --build-dir out/ci-stage1 --components runtime --prefix out/ci-stage1-install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage-2 self-host build and install
+        shell: pwsh
+        run: |
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          $stage1 = (Resolve-Path "./out/ci-stage1-install/bin/slate$suffix").Path
+          & $stage1 build --preset '${{ matrix.preset }}' --compiler '${{ matrix.compiler }}' --build-dir out/ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $stage1 install --preset '${{ matrix.preset }}' --compiler '${{ matrix.compiler }}' --build-dir out/ci --components runtime --prefix out/ci-install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run native qualification suite (zero CMake)
+        shell: pwsh
+        run: |
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          $slate = (Resolve-Path "./out/ci-install/bin/slate$suffix").Path
+          $cc = if ($env:CC) { $env:CC } else { (Get-Command clang -CommandType Application | Select-Object -First 1).Source }
+          $cxx = if ($IsWindows) { Join-Path (Split-Path $cc -Parent) 'x86_64-w64-mingw32-clang++.exe' } else { (Get-Command clang++ -CommandType Application | Select-Object -First 1).Source }
+          $ar = if ($IsWindows) { Join-Path (Split-Path $cc -Parent) 'llvm-ar.exe' } else { (Get-Command llvm-ar -CommandType Application | Select-Object -First 1).Source }
+          & $slate exec test-native -- `
+            --builder $slate `
+            --install-tree (Resolve-Path './out/ci-install').Path `
+            --cc $cc `
+            --cxx $cxx `
+            --ar $ar `
+            --driver '${{ matrix.compiler }}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package (.zip/.tar.gz + .tar.zst) and verify relocated CLI
         shell: pwsh
         run: ./.github/package-slate.ps1 -Platform '${{ matrix.platform }}'
       - uses: actions/upload-artifact@v4

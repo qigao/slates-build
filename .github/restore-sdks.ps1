@@ -20,19 +20,26 @@ foreach ($asset in $lock[$Profile]) {
 
     tar -xf $archive -C $destination
     if ($LASTEXITCODE -ne 0) { throw "Could not extract $archive." }
-    $configFiles = @(Get-ChildItem -LiteralPath $destination -File -Recurse -Filter $asset.marker)
-    if ($configFiles.Count -ne 1) { throw "Expected one $($asset.marker) in $archive." }
-    $value = $configFiles[0].DirectoryName
-    if ($asset.env -eq 'CC') {
-        Add-Content -LiteralPath $env:GITHUB_PATH -Value $value -Encoding utf8
-        $value = $configFiles[0].FullName
+
+    $markerRel = $asset.marker.Replace('\', '/')
+    $markerLeaf = Split-Path $markerRel -Leaf
+    $matches = @(Get-ChildItem -LiteralPath $destination -File -Recurse -Filter $markerLeaf | Where-Object {
+        $_.FullName.Replace('\', '/').EndsWith("/$markerRel")
+    })
+    if ($matches.Count -ne 1) {
+        throw "Expected one $markerRel in $archive (found $($matches.Count))."
     }
-    Add-Content -LiteralPath $env:GITHUB_ENV -Value "$($asset.env)=$value" -Encoding utf8
-    if ($asset.env -in @('SALTS_BASE_ROOT', 'SALTS_UTILS_ROOT', 'CMETA_ROOT')) {
-        if ($asset.url -notmatch '/releases/download/v([0-9]+\.[0-9]+\.[0-9]+)/') {
-            throw "Expected an exact SDK release in $($asset.url)."
-        }
-        $versionKey = $asset.env -replace '_ROOT$', '_VERSION'
-        Add-Content -LiteralPath $env:GITHUB_ENV -Value "$versionKey=$($Matches[1])" -Encoding utf8
+    $markerFull = $matches[0].FullName.Replace('\', '/')
+    $rootDir = $markerFull.Substring(0, $markerFull.Length - $markerRel.Length - 1)
+
+    if ($asset.env -eq 'CC') {
+        $binDir = Split-Path $markerFull -Parent
+        Add-Content -LiteralPath $env:GITHUB_PATH -Value $binDir -Encoding utf8
+        Add-Content -LiteralPath $env:GITHUB_ENV -Value "CC=$markerFull" -Encoding utf8
+        Add-Content -LiteralPath $env:GITHUB_ENV -Value "LLVM_MINGW_ROOT=$rootDir" -Encoding utf8
+    } elseif ($asset.env -eq 'BOOTSTRAP_SLATE') {
+        Add-Content -LiteralPath $env:GITHUB_ENV -Value "BOOTSTRAP_SLATE=$markerFull" -Encoding utf8
+    } else {
+        Add-Content -LiteralPath $env:GITHUB_ENV -Value "$($asset.env)=$rootDir" -Encoding utf8
     }
 }

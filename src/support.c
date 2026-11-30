@@ -1185,6 +1185,41 @@ void create_symlink(const char *target, const char *link_path) {
     failf("cannot create symlink '{}' -> '{}' ({})", link_path, target, rc);
 }
 
+int file_mode(const char *name) {
+#ifdef _WIN32
+  if (is_dir(name))
+    return 0755;
+  if (ends(name, ".exe") || ends(name, ".bat") || ends(name, ".cmd") ||
+      ends(name, ".sh") || ends(name, ".ps1") || ends(name, ".dll"))
+    return 0755;
+  return 0644;
+#else
+  fs_stat_t info;
+  if (stat_path(name, &info, true) == 0)
+    return (int)(info.mode & 0777);
+  return is_dir(name) ? 0755 : 0644;
+#endif
+}
+
+const char *read_symlink(const char *link_path) {
+#ifdef _WIN32
+  failf("cannot pack symlink '{}' on Windows", link_path);
+#else
+  size_t cap = 256;
+  for (;;) {
+    char *buf = take(cap);
+    ssize_t n = readlink(link_path, buf, cap);
+    if (n < 0)
+      failf("cannot read symlink '{}': {}", link_path, strerror(errno));
+    if ((size_t)n < cap) {
+      buf[n] = '\0';
+      return buf;
+    }
+    cap *= 2;
+  }
+#endif
+}
+
 static int publish_utf8(const char *name, const char *temp, const char *data,
                         size_t length) {
   fs_root_t *directory;

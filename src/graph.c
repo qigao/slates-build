@@ -389,13 +389,6 @@ Graph load_graph(Project *p) {
   } while (changed);
   for (size_t i = 0; i < g.count; ++i) {
     Module *m = g.modules[i];
-    if (m->selected && m->cmake_target)
-      for (size_t j = 0; j < i; ++j) {
-        const Module *other = g.modules[j];
-        if (other->selected && same(m->cmake_target, other->cmake_target))
-          failf("{} and {} export the same CMake target {}", m->name,
-                other->name, m->cmake_target);
-      }
     if (!m->selected || !m->artifact)
       continue;
     if (producer(&g, m->artifact) ||

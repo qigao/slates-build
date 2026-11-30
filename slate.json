@@ -3,7 +3,7 @@
     "apps/presets/NativeToolchains.json",
     "apps/presets/DefaultPreset.json"
   ],
-  "version": "0.1.17",
+  "version": "0.1.18",
   "env": [
     "SALTS_BASE_ROOT",
     "SALTS_UTILS_ROOT",
@@ -20,13 +20,24 @@
       "program": "git",
       "description": "Run Git in the slates-build repository"
     },
-    "cmake": {
-      "program": "cmake",
-      "description": "Run CMake"
+    "python": {
+      "program": "python3",
+      "description": "Python 3 interpreter",
+      "variants": [
+        {
+          "when": {
+            "os": "windows"
+          },
+          "program": "python"
+        }
+      ]
     },
-    "ctest": {
-      "program": "ctest",
-      "description": "Run CTest"
+    "test-native": {
+      "tool": "python",
+      "args": [
+        "$root/tests/native.py"
+      ],
+      "description": "Run Slate end-to-end native test suite"
     }
   },
   "presets": {
