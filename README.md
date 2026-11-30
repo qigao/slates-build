@@ -37,7 +37,7 @@ python3 bootstrap.py
 
 ## Generate a build
 
-Put Slate v0.1.15 or newer on `PATH`. The project at `apps/` exports the
+Put the Slate CLI built above on `PATH`. The project at `apps/` exports the
 `stats` library. The independent project at `apps/consumer/`
 reads the installed SDK through `libraries`. Set any toolchain variables for
 both projects using the process environment or each project's `.env`.

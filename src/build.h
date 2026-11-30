@@ -95,6 +95,11 @@ typedef struct {
 } Toolchain;
 
 typedef struct {
+  const char *path;
+  const char *fragment;
+} LibraryPath;
+
+typedef struct {
   const Request *request;
   const char *root;
   const char *name;
@@ -113,7 +118,9 @@ typedef struct {
   Strings env_keys;
   Strings preset_styles;
   Strings inputs;
-  Strings libraries;
+  LibraryPath *libraries;
+  size_t library_count;
+  size_t library_capacity;
   Toolchain target;
   Toolchain host;
   bool native;
@@ -214,6 +221,7 @@ struct Module {
   bool cxx;
   bool test_only;
   bool export_target;
+  bool direct_sdk;
   const char *export_version;
 };
 

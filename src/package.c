@@ -35,10 +35,34 @@ static void merge_package_usage(Usage *target, const Usage *source) {
   }
 }
 
-static void import_sdk(Project *p, Module *m) {
-  const char *file =
-      module_path(p, m, string(member(m->package, "file"), m->name));
-  const Json *sdk = load_json(file);
+static void map_sdk_dev_files(Module *m, const Usage *usage) {
+  // Use only the install layout that emit_sdk writes.
+  const char *slate_dir = parent(m->directory);
+  const char *share = parent(slate_dir);
+  if (!same(filename(slate_dir), SLATE_NAME) ||
+      !same(filename(share), "share"))
+    return;
+  const char *prefix = parent(share);
+  const size_t prefix_len = strlen(prefix);
+  const Strings *paths[] = {&usage->includes, &usage->lib_dirs, &usage->libs};
+  for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); ++i) {
+    for (size_t j = 0; j < paths[i]->count; ++j) {
+      const char *source = paths[i]->items[j];
+      if (!inside(prefix, source) || strlen(source) == prefix_len ||
+          strpbrk(source, "*?[]\r\n"))
+        continue;
+      const char *directory = paths[i] == &usage->libs ? parent(source) : source;
+      const char *relative = directory + prefix_len;
+      if (*relative == '/')
+        ++relative;
+      add_install_mapping(m, INSTALL_DEV, source, *relative ? relative : ".",
+                          m->manifest);
+    }
+  }
+}
+
+static void import_sdk(Project *p, Module *m, const char *file,
+                       const Json *sdk) {
   check_fields(sdk, file,
                " name kind version os arch abi config public runtimeBins ");
   if (!same(json_get_string(sdk, "kind"), "prebuilt") ||
@@ -59,6 +83,8 @@ static void import_sdk(Project *p, Module *m) {
   read_usage(p, &context, &usage, &deps, member(sdk, "public"), file);
   if (deps.count)
     failf("{}: SDK usage must be self-contained", file);
+  if (m->direct_sdk)
+    map_sdk_dev_files(m, &usage);
   merge_package_usage(&m->public_usage, &usage);
   Strings bins = {0};
   read_strings(&bins, member(sdk, "runtimeBins"), file);
@@ -343,11 +369,17 @@ static void list_usage(Module *m, Usage *usage, const char *list,
 }
 
 void resolve_package(Project *p, Module *m) {
+  if (m->direct_sdk) {
+    import_sdk(p, m, m->manifest, m->data);
+    return;
+  }
   const Json *package = m->package;
   const char *provider = string(member(package, "provider"), m->name);
   if (same(provider, "salts")) {
     check_fields(package, m->name, " provider file ");
-    import_sdk(p, m);
+    const char *file =
+        module_path(p, m, string(member(package, "file"), m->name));
+    import_sdk(p, m, file, load_json(file));
     return;
   }
   if (!same(provider, "vcpkg"))
