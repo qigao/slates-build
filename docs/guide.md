@@ -557,9 +557,23 @@ without a provider. [Package provider grammar](grammar.md#package-providers).
   and outputs so the generator can order producers and consumers. Keep
   outputs under the selected build directory. For generated sources, list
   the same output path in the consuming module's `sources.files`.
-- Builtins support `copy` and `mustache`. The latter takes a template and
-  optional JSON context. The generator adds both files as dependencies when
-  present.
+- Builtins support `copy`, `copy_if_different`, and `mustache`. The latter
+  takes a template and optional JSON context. The generator adds both files as
+  dependencies when present.
+- Host tools declared under `"tools"` may specify `program`, `tool`
+  (composing another declared tool), `steps` (multi-step workflow for
+  `slate exec`), `args`, `cwd`, `description`, `variants` (matched by host `os`
+  and `arch`), and `env` / `envPrepend` / `envAppend` to inject runtime library
+  paths without external wrapper scripts.
+- Run declared project tools directly with `slate exec [--root DIR] NAME [-- ARGS...]`
+  (or list them with `slate exec --list`). `slate exec` loads only
+  `slate.json`, its includes, and `.env` without loading modules or probing a
+  compiler toolchain.
+- Standalone `slate env`, `slate fs`, `slate which`, `slate host`, and
+  `slate clean [--all]` commands provide portable environment, filesystem
+  (`mkdir`, `copy`, `copy-if-different`, `copy-dir`, `rm`, `mv`, `touch`,
+  `chmod`, `symlink`, `cat`, `write`, `compare`, `sha256 [--check]`), PATH
+  lookup, host RID/exe reporting, and build-cleanup operations.
 - Use `ninjaRules` for module-specific rule names. Use a matching `variants`
   entry to override a rule name or a compile/link setting by OS or driver.
 - Place a same-named template under `build/templates/` in the consuming

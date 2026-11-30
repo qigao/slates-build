@@ -1229,3 +1229,339 @@ set(generated_modules [=[
 string(CONFIGURE "${generated_modules}" generated_modules @ONLY)
 file(WRITE "${outer_project}/src/module.json" "${generated_modules}")
 run_at("${outer_project}" "${BUILDER}" test --target linked --build-dir generated-first)
+
+# Standalone portable filesystem commands (`slate fs`) work without slate.json.
+set(fs_work "${WORK}/fs 中文 dir")
+run_at("${WORK}" "${BUILDER}" fs mkdir "${fs_work}/nested/sub")
+if(NOT IS_DIRECTORY "${fs_work}/nested/sub")
+  message(FATAL_ERROR "slate fs mkdir did not create nested directory")
+endif()
+run_at("${WORK}" "${BUILDER}" fs write "${fs_work}/abc.txt" "abc")
+run_at("${WORK}" "${BUILDER}" fs cat "${fs_work}/abc.txt")
+if(NOT run_output STREQUAL "abc")
+  message(FATAL_ERROR "slate fs cat mismatch: '${run_output}'")
+endif()
+run_at("${WORK}" "${BUILDER}" fs sha256 "${fs_work}/abc.txt")
+if(NOT run_output MATCHES "^ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  ")
+  message(FATAL_ERROR "slate fs sha256 mismatch for 'abc': ${run_output}")
+endif()
+run_at("${WORK}" "${BUILDER}" fs touch "${fs_work}/empty.txt")
+run_at("${WORK}" "${BUILDER}" fs sha256 "${fs_work}/empty.txt")
+if(NOT run_output MATCHES "^e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ")
+  message(FATAL_ERROR "slate fs sha256 mismatch for empty file: ${run_output}")
+endif()
+run_at("${WORK}" "${BUILDER}" fs touch "${fs_work}/abc.txt")
+run_at("${WORK}" "${BUILDER}" fs cat "${fs_work}/abc.txt")
+if(NOT run_output STREQUAL "abc")
+  message(FATAL_ERROR "slate fs touch truncated existing file")
+endif()
+run_at("${WORK}" "${BUILDER}" fs copy "${fs_work}/abc.txt" "${fs_work}/nested")
+run_at("${WORK}" "${BUILDER}" fs compare "${fs_work}/abc.txt" "${fs_work}/nested/abc.txt")
+run_at("${WORK}" "${BUILDER}" fs copy-if-different "${fs_work}/abc.txt" "${fs_work}/nested/abc.txt")
+run_at("${WORK}" "${BUILDER}" fs write "${fs_work}/other.txt" "xyz")
+execute_process(COMMAND "${BUILDER}" fs compare "${fs_work}/abc.txt" "${fs_work}/other.txt"
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE cmp_rc)
+if(NOT cmp_rc EQUAL 1)
+  message(FATAL_ERROR "slate fs compare should return 1 for different files (got ${cmp_rc})")
+endif()
+run_at("${WORK}" "${BUILDER}" fs copy-if-different "${fs_work}/other.txt" "${fs_work}/nested/abc.txt")
+run_at("${WORK}" "${BUILDER}" fs compare "${fs_work}/other.txt" "${fs_work}/nested/abc.txt")
+run_at("${WORK}" "${BUILDER}" fs copy-dir "${fs_work}/nested" "${fs_work}/copied")
+run_at("${WORK}" "${BUILDER}" fs compare "${fs_work}/other.txt" "${fs_work}/copied/abc.txt")
+reject("cannot be inside source" "${BUILDER}" fs copy-dir "${fs_work}/nested" "${fs_work}/nested/inside")
+run_at("${WORK}" "${BUILDER}" fs mv "${fs_work}/copied/abc.txt" "${fs_work}/copied/moved.txt")
+if(EXISTS "${fs_work}/copied/abc.txt" OR NOT EXISTS "${fs_work}/copied/moved.txt")
+  message(FATAL_ERROR "slate fs mv did not move file")
+endif()
+reject("does not exist" "${BUILDER}" fs rm "${fs_work}/missing.txt")
+reject("is a directory" "${BUILDER}" fs rm "${fs_work}/copied")
+run_at("${WORK}" "${BUILDER}" fs rm -f "${fs_work}/missing.txt")
+run_at("${WORK}" "${BUILDER}" fs rm -rf "${fs_work}/copied" "${fs_work}/nested")
+if(EXISTS "${fs_work}/copied" OR EXISTS "${fs_work}/nested")
+  message(FATAL_ERROR "slate fs rm -rf did not remove directories")
+endif()
+
+# Standalone `slate env`, HostTool env/envPrepend/envAppend, and copy_if_different builtin.
+set(env_project "${WORK}/env-tools-project")
+file(MAKE_DIRECTORY "${env_project}/src" "${env_project}/sub")
+file(WRITE "${env_project}/src/env_probe.c" [=[
+#define _CRT_SECURE_NO_WARNINGS
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static const char *val(const char *k) {
+  const char *v = getenv(k);
+  return v ? v : "<unset>";
+}
+int main(int argc, char **argv) {
+  if (argc == 3 && strcmp(argv[1], "--write") == 0) {
+    FILE *f = fopen(argv[2], "wb");
+    if (!f) return 2;
+    fprintf(f, "SET=%s\nLIST=%s\n", val("SLATE_TOOL_SET"), val("SLATE_TOOL_LIST"));
+    fclose(f);
+    return 0;
+  }
+  printf("SET=%s|LIST=%s|UNSET=%s|CLEAN=%s\n",
+         val("SLATE_TOOL_SET"), val("SLATE_TOOL_LIST"),
+         val("SLATE_TO_UNSET"), val("SLATE_CLEAN_ONLY"));
+  if (argc == 2 && strcmp(argv[1], "--check-test") == 0) {
+    if (strcmp(val("SLATE_TOOL_SET"), "overridden") != 0) return 11;
+    if (strcmp(val("SLATE_TOOL_KEEP"), "from-tool") != 0) return 12;
+  }
+  return 0;
+}
+]=])
+file(WRITE "${env_project}/src/module.json" [=[
+{"targets":{
+  "env_probe":{"kind":"executable","sources":{"files":["env_probe.c"]}}
+}}
+]=])
+file(WRITE "${env_project}/slate.json" [=[
+{
+  "include": ["native.json"],
+  "defaultPreset": "debug",
+  "modules": ["src"],
+  "presets": { "debug": { "config": "debug", "cStd": "c11", "tests": true } }
+}
+]=])
+file(COPY "${WORK}/config/native.json" DESTINATION "${env_project}")
+file(COPY "${WORK}/.env" DESTINATION "${env_project}")
+run_at("${env_project}" "${BUILDER}" build --target env_probe --build-dir probe-build)
+if(CMAKE_HOST_WIN32)
+  set(probe_exe "${env_project}/probe-build/bin/env_probe.exe")
+  set(path_sep ";")
+else()
+  set(probe_exe "${env_project}/probe-build/bin/env_probe")
+  set(path_sep ":")
+endif()
+
+set(ENV{SLATE_TO_UNSET} "present")
+set(ENV{SLATE_TOOL_LIST} "base")
+run_at("${env_project}" "${BUILDER}" env
+  --set SLATE_TOOL_SET=direct
+  --prepend SLATE_TOOL_LIST=front
+  --append SLATE_TOOL_LIST=back
+  --unset SLATE_TO_UNSET
+  --chdir "${env_project}/sub"
+  -- "${probe_exe}")
+if(NOT run_output STREQUAL "SET=direct|LIST=front${path_sep}base${path_sep}back|UNSET=<unset>|CLEAN=<unset>\n")
+  message(FATAL_ERROR "slate env output mismatch: '${run_output}'")
+endif()
+run_at("${env_project}" "${BUILDER}" env --clean --set SLATE_CLEAN_ONLY=yes -- "${probe_exe}")
+if(NOT run_output STREQUAL "SET=<unset>|LIST=<unset>|UNSET=<unset>|CLEAN=yes\n")
+  message(FATAL_ERROR "slate env --clean output mismatch: '${run_output}'")
+endif()
+reject("missing command" "${BUILDER}" env --set FOO=1)
+reject("program not found" "${BUILDER}" env -- nonexistent-slate-env-tool)
+
+set(env_consumer "${WORK}/env-consumer")
+file(MAKE_DIRECTORY "${env_consumer}/src")
+file(COPY "${WORK}/config/native.json" DESTINATION "${env_consumer}")
+file(COPY "${WORK}/.env" DESTINATION "${env_consumer}")
+set(env_consumer_slate [=[
+{
+  "include": ["native.json"],
+  "defaultPreset": "debug",
+  "modules": ["src"],
+  "tools": {
+    "probe_tool": {
+      "program": "@probe_exe@",
+      "env": { "SLATE_TOOL_SET": "from-tool", "SLATE_TOOL_KEEP": "from-tool" },
+      "envPrepend": { "SLATE_TOOL_LIST": ["first", "second"] },
+      "envAppend": { "SLATE_TOOL_LIST": ["last"] }
+    }
+  },
+  "presets": { "debug": { "config": "debug", "cStd": "c11", "tests": true } }
+}
+]=])
+string(CONFIGURE "${env_consumer_slate}" env_consumer_slate @ONLY)
+file(WRITE "${env_consumer}/slate.json" "${env_consumer_slate}")
+file(WRITE "${env_consumer}/src/module.json" [=[
+{"targets":{
+  "gen_env": {
+    "kind": "header_only",
+    "preTasks": [
+      {
+        "name": "emit_env",
+        "tool": "probe_tool",
+        "args": ["--write", "$builddir/env/out.txt"],
+        "outputs": ["$builddir/env/out.txt"]
+      },
+      {
+        "name": "copy_env",
+        "builtin": "copy_if_different",
+        "inputs": ["$builddir/env/out.txt"],
+        "outputs": ["$builddir/env/out.copy.txt"]
+      }
+    ]
+  },
+  "probe_test": {
+    "kind": "header_only",
+    "test": {
+      "tool": "probe_tool",
+      "args": ["--check-test"],
+      "environment": ["SLATE_TOOL_SET=overridden"]
+    }
+  }
+}}
+]=])
+run_at("${env_consumer}" "${BUILDER}" build --target gen_env --build-dir out-env)
+file(READ "${env_consumer}/out-env/env/out.copy.txt" emitted_env)
+if(NOT emitted_env STREQUAL "SET=from-tool\nLIST=first${path_sep}second${path_sep}base${path_sep}last\n")
+  message(FATAL_ERROR "HostTool preTask env mismatch: '${emitted_env}'")
+endif()
+run_at("${env_consumer}" "${BUILDER}" test --target probe_test --build-dir out-env)
+unset(ENV{SLATE_TO_UNSET})
+unset(ENV{SLATE_TOOL_LIST})
+
+# `slate host`, `slate which`, `slate fs sha256 --check`, `chmod`, `symlink`.
+run_at("${WORK}" "${BUILDER}" host)
+string(STRIP "${run_output}" host_rid_out)
+if(NOT host_rid_out STREQUAL "${os}-${arch}")
+  message(FATAL_ERROR "slate host mismatch: expected '${os}-${arch}', got '${host_rid_out}'")
+endif()
+run_at("${WORK}" "${BUILDER}" host --os)
+string(STRIP "${run_output}" host_os_out)
+if(NOT host_os_out STREQUAL "${os}")
+  message(FATAL_ERROR "slate host --os mismatch: '${host_os_out}'")
+endif()
+run_at("${WORK}" "${BUILDER}" host --arch)
+string(STRIP "${run_output}" host_arch_out)
+if(NOT host_arch_out STREQUAL "${arch}")
+  message(FATAL_ERROR "slate host --arch mismatch: '${host_arch_out}'")
+endif()
+run_at("${WORK}" "${BUILDER}" host --exe)
+string(STRIP "${run_output}" host_exe_out)
+if(CMAKE_HOST_WIN32 AND NOT host_exe_out STREQUAL ".exe")
+  message(FATAL_ERROR "slate host --exe mismatch on Windows: '${host_exe_out}'")
+elseif(NOT CMAKE_HOST_WIN32 AND NOT host_exe_out STREQUAL "")
+  message(FATAL_ERROR "slate host --exe mismatch on POSIX: '${host_exe_out}'")
+endif()
+
+run_at("${WORK}" "${BUILDER}" which ninja)
+string(STRIP "${run_output}" which_ninja)
+if(NOT EXISTS "${which_ninja}")
+  message(FATAL_ERROR "slate which ninja returned missing path: '${which_ninja}'")
+endif()
+reject("program not found" "${BUILDER}" which nonexistent-slate-which-binary)
+
+set(sums_dir "${WORK}/checksums test")
+run_at("${WORK}" "${BUILDER}" fs mkdir "${sums_dir}")
+run_at("${WORK}" "${BUILDER}" fs write "${sums_dir}/one.txt" "abc")
+run_at("${WORK}" "${BUILDER}" fs touch "${sums_dir}/two.txt")
+file(WRITE "${sums_dir}/SHA256SUMS"
+  "# sample checksums\n\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad *one.txt\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  two.txt\n")
+run_at("${WORK}" "${BUILDER}" fs sha256 --check "${sums_dir}/SHA256SUMS")
+if(NOT run_output MATCHES "one\\.txt: OK" OR NOT run_output MATCHES "two\\.txt: OK")
+  message(FATAL_ERROR "slate fs sha256 --check output mismatch: ${run_output}")
+endif()
+run_at("${WORK}" "${BUILDER}" fs sha256 --check --file one.txt "${sums_dir}/SHA256SUMS")
+reject("not found" "${BUILDER}" fs sha256 --check --file absent.txt "${sums_dir}/SHA256SUMS")
+run_at("${WORK}" "${BUILDER}" fs write "${sums_dir}/one.txt" "tampered")
+reject("FAILED" "${BUILDER}" fs sha256 --check "${sums_dir}/SHA256SUMS")
+
+run_at("${WORK}" "${BUILDER}" fs chmod 0755 "${sums_dir}/two.txt")
+run_at("${WORK}" "${BUILDER}" fs chmod 644 "${sums_dir}/two.txt")
+reject("invalid octal mode" "${BUILDER}" fs chmod 999 "${sums_dir}/two.txt")
+reject("does not exist" "${BUILDER}" fs chmod 644 "${sums_dir}/no-such-file.txt")
+reject("expected TARGET LINK" "${BUILDER}" fs symlink "${sums_dir}/two.txt")
+if(NOT CMAKE_HOST_WIN32)
+  run_at("${WORK}" "${BUILDER}" fs symlink "${sums_dir}/two.txt" "${sums_dir}/two.link")
+  run_at("${WORK}" "${BUILDER}" fs cat "${sums_dir}/two.link")
+  run_at("${WORK}" "${BUILDER}" fs rm "${sums_dir}/two.link")
+  if(NOT EXISTS "${sums_dir}/two.txt")
+    message(FATAL_ERROR "slate fs rm on symlink must not remove target")
+  endif()
+endif()
+
+# `slate exec` runs tools declared in slate.json without loading modules or compilers,
+# supporting `tool` composition, `cwd`, `description`, `variants`, and multi-step `steps`.
+set(exec_project "${WORK}/exec-only-project")
+file(MAKE_DIRECTORY "${exec_project}/broken-mod" "${exec_project}/subdir")
+file(WRITE "${exec_project}/broken-mod/module.json" [=[
+{"kind":"header_only","public":{"requiredIncludeDirs":["nonexistent-sdk-dir"]}}
+]=])
+file(WRITE "${exec_project}/.env" "EXEC_TAG=from-dotenv\n")
+set(exec_slate [=[
+{
+  "env": ["EXEC_TAG"],
+  "modules": ["broken-mod"],
+  "tools": {
+    "base_probe": {
+      "program": "@probe_exe@",
+      "description": "Base probe tool",
+      "cwd": "$root/subdir",
+      "env": { "SLATE_TOOL_SET": "${env:EXEC_TAG}" },
+      "variants": [
+        {
+          "when": { "os": "@os@" },
+          "envPrepend": { "SLATE_TOOL_LIST": ["var-os"] }
+        },
+        {
+          "when": { "os": "nonexistent-os" },
+          "env": { "SLATE_TOOL_SET": "wrong-os" }
+        }
+      ]
+    },
+    "composed_probe": {
+      "tool": "base_probe",
+      "description": "Composed probe tool",
+      "envAppend": { "SLATE_TOOL_LIST": ["composed-tail"] }
+    },
+    "pipeline_steps": {
+      "description": "Multi-step fs + probe pipeline",
+      "env": { "SLATE_TOOL_SET": "from-steps" },
+      "steps": [
+        {
+          "program": "@BUILDER@",
+          "args": ["fs", "write", "$root/subdir/step.txt", "step-ok"]
+        },
+        {
+          "tool": "base_probe",
+          "args": ["--write", "$root/subdir/probe.out"]
+        }
+      ]
+    },
+    "cycle_a": { "tool": "cycle_b" },
+    "cycle_b": { "tool": "cycle_a" }
+  }
+}
+]=])
+string(CONFIGURE "${exec_slate}" exec_slate @ONLY)
+file(WRITE "${exec_project}/slate.json" "${exec_slate}")
+run_at("${WORK}" "${BUILDER}" exec --root "${exec_project}" --list)
+if(NOT run_output MATCHES "base_probe  Base probe tool" OR
+   NOT run_output MATCHES "composed_probe  Composed probe tool" OR
+   NOT run_output MATCHES "pipeline_steps  Multi-step fs \\+ probe pipeline")
+  message(FATAL_ERROR "slate exec --list output mismatch: ${run_output}")
+endif()
+run_at("${WORK}" "${BUILDER}" exec --root "${exec_project}" composed_probe)
+if(NOT run_output STREQUAL "SET=from-dotenv|LIST=var-os${path_sep}composed-tail|UNSET=<unset>|CLEAN=<unset>\n")
+  message(FATAL_ERROR "slate exec composed_probe mismatch: '${run_output}'")
+endif()
+run_at("${WORK}" "${BUILDER}" exec --root "${exec_project}" pipeline_steps)
+file(READ "${exec_project}/subdir/step.txt" step_content)
+if(NOT step_content STREQUAL "step-ok")
+  message(FATAL_ERROR "slate exec pipeline_steps step 1 failed: '${step_content}'")
+endif()
+file(READ "${exec_project}/subdir/probe.out" step_probe_out)
+if(NOT step_probe_out STREQUAL "SET=from-dotenv\nLIST=var-os\n")
+  message(FATAL_ERROR "slate exec pipeline_steps step 2 failed: '${step_probe_out}'")
+endif()
+reject("tool reference cycle" "${BUILDER}" exec --root "${exec_project}" cycle_a)
+reject("not supported on multi-step tools" "${BUILDER}" exec --root "${exec_project}" pipeline_steps -- extra)
+
+# `slate clean` and `slate clean --all`.
+if(NOT EXISTS "${probe_exe}")
+  message(FATAL_ERROR "expected probe executable before slate clean: ${probe_exe}")
+endif()
+run_at("${env_project}" "${BUILDER}" clean --build-dir probe-build)
+if(EXISTS "${probe_exe}" OR NOT EXISTS "${env_project}/probe-build/build.ninja")
+  message(FATAL_ERROR "slate clean did not clean Ninja artifacts while preserving build.ninja")
+endif()
+run_at("${env_project}" "${BUILDER}" clean --all --build-dir probe-build)
+if(EXISTS "${env_project}/probe-build")
+  message(FATAL_ERROR "slate clean --all did not remove build directory")
+endif()
+run_at("${env_project}" "${BUILDER}" clean --all --build-dir probe-build)
+reject("refusing to clean the project root" "${BUILDER}" clean --root "${env_project}" --build-dir .)

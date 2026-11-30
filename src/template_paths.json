@@ -1,0 +1,5 @@
+{
+  "project_template_dir": "build/templates",
+  "build_template_dir": "share/slates",
+  "installed_template_path": "../share/slates"
+}

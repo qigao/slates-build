@@ -20,9 +20,13 @@
 #include <fcntl.h>
 #include <io.h>
 #include <shellapi.h>
+#include <sys/stat.h>
 #else
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+extern char **environ;
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -524,6 +528,25 @@ const char *environment_variable(const char *name) {
 #endif
 }
 
+void list_environment(Strings *entries) {
+#ifdef _WIN32
+  wchar_t *block = GetEnvironmentStringsW();
+  if (!block)
+    fail("cannot read process environment");
+  for (const wchar_t *entry = block; *entry; entry += wcslen(entry) + 1) {
+    if (*entry == L'=')
+      continue;
+    push(entries, utf8(entry));
+  }
+  FreeEnvironmentStringsW(block);
+#else
+  if (!environ)
+    return;
+  for (char **entry = environ; *entry; ++entry)
+    push(entries, copy(*entry));
+#endif
+}
+
 const char *native_tool_text(const char *value) {
 #ifdef _WIN32
   if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value, -1, NULL, 0)) {
@@ -733,9 +756,14 @@ bool is_link(const char *name) {
   return stat_path(name, &info, true) == 0 && info.is_symlink;
 #endif
 }
+bool path_exists(const char *name) {
+  fs_stat_t info;
+  return stat_path(name, &info, true) == 0 || is_link(name);
+}
 
 #ifdef _WIN32
-static void list_utf8_dir(const char *directory, Strings *entries) {
+static void list_utf8_dir(const char *directory, Strings *entries,
+                          bool include_links) {
   fs_root_t *root;
   int rc = fs_root_open(directory, &root);
   if (rc)
@@ -752,8 +780,8 @@ static void list_utf8_dir(const char *directory, Strings *entries) {
   while ((rc = fs_root_readdir(reader, cookie, name, sizeof(name), &entry)) >
          0) {
     cookie = entry.next_cookie;
-    if (entry.type != SALTS_FS_DIRENT_SYMLINK && !same(name, ".") &&
-        !same(name, ".."))
+    if ((include_links || entry.type != SALTS_FS_DIRENT_SYMLINK) &&
+        !same(name, ".") && !same(name, ".."))
       push(entries, copy(name));
   }
   fs_root_closedir(reader);
@@ -764,9 +792,10 @@ static void list_utf8_dir(const char *directory, Strings *entries) {
 }
 #endif
 
-void list_dir(const char *directory, Strings *entries) {
+static void list_directory_entries(const char *directory, Strings *entries,
+                                   bool include_links) {
 #ifdef _WIN32
-  list_utf8_dir(directory, entries);
+  list_utf8_dir(directory, entries, include_links);
 #else
   fs_dir_t *reader = NULL;
   int rc = fs_opendir(directory, &reader);
@@ -774,13 +803,15 @@ void list_dir(const char *directory, Strings *entries) {
     failf("cannot read directory '{}' ({})", directory, rc);
   fs_dirent_t entry;
   while ((rc = fs_readdir(reader, &entry)) > 0) {
-    if (entry.type == SALTS_FS_DIRENT_SYMLINK)
-      continue;
-    if (entry.type == SALTS_FS_DIRENT_UNKNOWN) {
-      fs_stat_t info;
-      if (stat_path(path(directory, entry.name), &info, true) ||
-          info.is_symlink)
+    if (!include_links) {
+      if (entry.type == SALTS_FS_DIRENT_SYMLINK)
         continue;
+      if (entry.type == SALTS_FS_DIRENT_UNKNOWN) {
+        fs_stat_t info;
+        if (stat_path(path(directory, entry.name), &info, true) ||
+            info.is_symlink)
+          continue;
+      }
     }
     push(entries, copy(entry.name));
   }
@@ -791,12 +822,21 @@ void list_dir(const char *directory, Strings *entries) {
 #endif
 }
 
+void list_dir(const char *directory, Strings *entries) {
+  list_directory_entries(directory, entries, false);
+}
+
+void list_dir_all(const char *directory, Strings *entries) {
+  list_directory_entries(directory, entries, true);
+}
+
 static bool executable(const char *name) {
   if (needs_utf8_filesystem(name))
     return is_file(name);
   return is_file(name) && fs_access(name, SALTS_FS_ACCESS_EXEC) == 0;
 }
-const char *find_program(const char *root, const char *name) {
+const char *find_program_in_path(const char *root, const char *name,
+                                 const char *search_path) {
   if (strchr(name, '/') || strchr(name, '\\') || strchr(name, ':')) {
     const char *absolute = path(root, name);
     return executable(absolute) ? absolute : NULL;
@@ -808,7 +848,7 @@ const char *find_program(const char *root, const char *name) {
 #else
   const char separator = ':';
 #endif
-  const char *search = environment_variable("PATH");
+  const char *search = search_path;
   while (search && *search) {
     const char *end = strchr(search, separator);
     if (!end)
@@ -822,6 +862,9 @@ const char *find_program(const char *root, const char *name) {
     search = *end ? end + 1 : end;
   }
   return NULL;
+}
+const char *find_program(const char *root, const char *name) {
+  return find_program_in_path(root, name, environment_variable("PATH"));
 }
 
 static const char *capture_process(const process_options_t *options,
@@ -1013,6 +1056,135 @@ int remove_file(const char *name) {
   return rc;
 }
 
+int remove_dir_empty(const char *name) {
+  if (!needs_utf8_filesystem(name))
+    return fs_rmdir(name);
+  fs_root_t *directory;
+  int rc = fs_root_open(parent(name), &directory);
+  if (rc)
+    return rc;
+  rc = fs_root_rmdir(directory, filename(name));
+  fs_root_close(directory);
+  return rc;
+}
+
+void remove_tree(const char *name) {
+  if (same(name, parent(name)))
+    failf("refusing to remove root path '{}'", name);
+  if (is_link(name)) {
+#ifdef _WIN32
+    const DWORD attributes = GetFileAttributesW(wide(name));
+    if (attributes != INVALID_FILE_ATTRIBUTES &&
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+      if (!RemoveDirectoryW(wide(name)))
+        failf("cannot remove directory link '{}' ({})", name, GetLastError());
+      return;
+    }
+#endif
+    int rc = remove_file(name);
+    if (rc)
+      failf("cannot remove link '{}' ({})", name, rc);
+    return;
+  }
+  if (is_dir(name)) {
+    Strings entries = {0};
+    list_dir_all(name, &entries);
+    for (size_t i = 0; i < entries.count; ++i)
+      remove_tree(path(name, entries.items[i]));
+    int rc = remove_dir_empty(name);
+    if (rc)
+      failf("cannot remove directory '{}' ({})", name, rc);
+    return;
+  }
+  int rc = remove_file(name);
+  if (rc)
+    failf("cannot remove '{}' ({})", name, rc);
+}
+
+void rename_path(const char *source, const char *destination) {
+  if (!path_exists(source))
+    failf("cannot move '{}': path does not exist", source);
+  mkdirs(parent(destination));
+#ifdef _WIN32
+  if (!MoveFileExW(wide(source), wide(destination), MOVEFILE_REPLACE_EXISTING))
+    failf("cannot move '{}' to '{}' ({})", source, destination, GetLastError());
+#else
+  int rc = fs_rename(source, destination);
+  if (rc)
+    failf("cannot move '{}' to '{}' ({})", source, destination, rc);
+#endif
+}
+
+void touch_file(const char *name) {
+  if (!is_file(name)) {
+    if (is_dir(name))
+      failf("cannot touch directory '{}'", name);
+    write_file(name, "", 0);
+    return;
+  }
+#ifdef _WIN32
+  HANDLE handle = CreateFileW(wide(name), FILE_WRITE_ATTRIBUTES,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE |
+                                  FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (handle == INVALID_HANDLE_VALUE)
+    failf("cannot open '{}' to update timestamp ({})", name, GetLastError());
+  FILETIME now;
+  GetSystemTimeAsFileTime(&now);
+  const BOOL ok = SetFileTime(handle, NULL, &now, &now);
+  const DWORD error = ok ? 0 : GetLastError();
+  CloseHandle(handle);
+  if (!ok)
+    failf("cannot update timestamp of '{}' ({})", name, error);
+#else
+  if (utimensat(AT_FDCWD, name, NULL, 0) != 0)
+    failf("cannot update timestamp of '{}': {}", name, strerror(errno));
+#endif
+}
+
+void chmod_file(const char *name, int mode) {
+  if (!path_exists(name))
+    failf("cannot chmod '{}': path does not exist", name);
+#ifdef _WIN32
+  if (needs_utf8_filesystem(name)) {
+    const int win_mode = (mode & 0222) ? (_S_IREAD | _S_IWRITE) : _S_IREAD;
+    if (_wchmod(wide(name), win_mode) != 0) {
+      char octal[16];
+      snprintf(octal, sizeof(octal), "%04o", (unsigned)mode);
+      failf("cannot chmod '{}' to {}: {}", name, octal, strerror(errno));
+    }
+    return;
+  }
+#endif
+  int rc = fs_chmod(name, mode);
+  if (rc) {
+    char octal[16];
+    snprintf(octal, sizeof(octal), "%04o", (unsigned)mode);
+    failf("cannot chmod '{}' to {} ({})", name, octal, rc);
+  }
+}
+
+void create_symlink(const char *target, const char *link_path) {
+  mkdirs(parent(link_path));
+  const char *resolved_target = path(parent(link_path), target);
+  const int target_is_dir = is_dir(resolved_target) ? 1 : 0;
+#ifdef _WIN32
+  if (needs_utf8_filesystem(target) || needs_utf8_filesystem(link_path)) {
+    DWORD flags = target_is_dir ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
+#ifdef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+    flags |= SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+#endif
+    if (!CreateSymbolicLinkW(wide(link_path), wide(target), flags))
+      failf("cannot create symlink '{}' -> '{}' ({})", link_path, target,
+            GetLastError());
+    return;
+  }
+#endif
+  int rc = fs_symlink(target, link_path, target_is_dir);
+  if (rc)
+    failf("cannot create symlink '{}' -> '{}' ({})", link_path, target, rc);
+}
+
 static int publish_utf8(const char *name, const char *temp, const char *data,
                         size_t length) {
   fs_root_t *directory;
@@ -1096,6 +1268,38 @@ void copy_file(const char *source, const char *destination) {
   size_t size;
   const char *data = read_file(source, &size);
   write_file(destination, data, size);
+}
+
+void copy_if_different(const char *source, const char *destination) {
+  if (!is_file(source))
+    failf("copy source is not a file: '{}'", source);
+  if (is_file(destination)) {
+    size_t src_len = 0, dst_len = 0;
+    const char *src_data = read_file(source, &src_len);
+    const char *dst_data = read_file(destination, &dst_len);
+    if (src_len == dst_len && (!src_len || !memcmp(src_data, dst_data, src_len)))
+      return;
+  }
+  copy_install_file(source, destination);
+}
+
+void copy_dir(const char *source, const char *destination) {
+  if (!is_dir(source))
+    failf("copy-dir source is not a directory: '{}'", source);
+  if (inside(source, destination))
+    failf("copy-dir destination '{}' cannot be inside source '{}'", destination,
+          source);
+  mkdirs(destination);
+  Strings entries = {0};
+  list_dir(source, &entries);
+  for (size_t i = 0; i < entries.count; ++i) {
+    const char *src_child = path(source, entries.items[i]);
+    const char *dst_child = path(destination, entries.items[i]);
+    if (is_dir(src_child))
+      copy_dir(src_child, dst_child);
+    else if (is_file(src_child))
+      copy_install_file(src_child, dst_child);
+  }
 }
 
 void copy_install_file(const char *source, const char *destination) {

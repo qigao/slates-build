@@ -1,0 +1,248 @@
+{
+  "name": "slate",
+  "kind": "executable",
+  "options": {
+    "cStd": "c11"
+  },
+  "sources": {
+    "files": [
+      "main.c",
+      "support.c",
+      "cmds.c",
+      "preset.c",
+      "module.c",
+      "graph.c",
+      "package.c",
+      "sdk.c",
+      "ninja.c",
+      "install.c",
+      "test.c",
+      "template.c"
+    ]
+  },
+  "preTasks": [
+    {
+      "name": "template_paths_h",
+      "builtin": "mustache",
+      "template": "template_paths.h.mustache",
+      "data": "template_paths.json",
+      "outputs": [
+        "$builddir/generated/template_paths.h"
+      ]
+    },
+    {
+      "name": "stage_tpl_archive_gnu",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/archive_gnu.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/archive_gnu.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_archive_msvc",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/archive_msvc.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/archive_msvc.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_artifact_names",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/artifact-names.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/artifact-names.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_build_ninja",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/build.ninja.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/build.ninja.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_compile_gnu",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/compile_gnu.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/compile_gnu.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_compile_msvc",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/compile_msvc.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/compile_msvc.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_compile_nvcc",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/compile_nvcc.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/compile_nvcc.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_link_elf",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/link_elf.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/link_elf.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_link_macho",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/link_macho.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/link_macho.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_link_mingw",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/link_mingw.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/link_mingw.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_link_msvc",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/link_msvc.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/link_msvc.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_ninja_rules",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/ninja-rules.json"
+      ],
+      "outputs": [
+        "$builddir/share/slates/ninja-rules.json"
+      ]
+    },
+    {
+      "name": "stage_tpl_pkg_json",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/pkg.json.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/pkg.json.j2"
+      ]
+    },
+    {
+      "name": "stage_tpl_pkg_pc",
+      "builtin": "copy_if_different",
+      "inputs": [
+        "../share/slates/pkg.pc.j2"
+      ],
+      "outputs": [
+        "$builddir/share/slates/pkg.pc.j2"
+      ]
+    }
+  ],
+  "private": {
+    "includeDirs": [
+      "$builddir/generated"
+    ],
+    "defines": {
+      "SLATE_NAME": "\"slate\"",
+      "SLATE_VERSION": "\"0.1.17\""
+    },
+    "deps": [
+      "salts_core",
+      "salts_cmd_parser",
+      "salts_json_parser",
+      "salts_mustache",
+      "salts_jinja_cmeta"
+    ]
+  },
+  "variants": [
+    {
+      "when": {
+        "driver": [
+          "llvm-mingw",
+          "clang",
+          "gcc"
+        ]
+      },
+      "private": {
+        "flags": [
+          "-Wpedantic"
+        ]
+      }
+    },
+    {
+      "when": {
+        "os": "windows",
+        "driver": "llvm-mingw"
+      },
+      "private": {
+        "libs": [
+          "-lshell32"
+        ]
+      }
+    },
+    {
+      "when": {
+        "os": "windows",
+        "driver": "msvc"
+      },
+      "private": {
+        "libs": [
+          "shell32.lib"
+        ]
+      }
+    }
+  ],
+  "install": {
+    "assets": [
+      {
+        "from": "../share/slates",
+        "to": "share/slates"
+      },
+      {
+        "from": "../LICENSE",
+        "to": "."
+      },
+      {
+        "from": "../THIRD_PARTY_NOTICES.md",
+        "to": "."
+      },
+      {
+        "from": "../licenses",
+        "to": "licenses"
+      }
+    ]
+  }
+}

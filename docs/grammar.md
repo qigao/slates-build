@@ -14,13 +14,14 @@ record is a JSON string value. Other quoted terminals denote literal tokens.
 ## CLI
 
 ```ebnf
-Command     = "slate", (Help | "--version" | Generate | Build | Run | Test | Install | Tool | Doctor | Graph) ;
+Command     = "slate", (Help | "--version" | Generate | Build | Run | Test | Install | Clean | Tool | Doctor | Graph | Exec | Env | Fs | Which | Host) ;
 Help        = "--help" | "help" ;
 Generate    = "gen", { Common | Arg("--explain", TargetName) } ;
 Build       = "build", { Common | Arg("--explain", TargetName) } ;
 Run         = "run", { Common }, [ "--", { ShellArgument } ] ;
 Test        = "test", { Common | "--list" | Arg("--filter", String) | Arg("--label", String) | Arg("--accept-exit", Number) }, [ "--", { String } ] ;
 Install     = "install", { Common | Arg("--prefix", Path) | Arg("--components", Components) } ;
+Clean       = "clean", { ToolSelector | "--all" } ;
 Components  = Component, { ",", Component } ;
 Component   = "runtime" | "dev" | "symbols" ;
 Tool        = "tool", NinjaTool, { ToolSelector }, [ "--", { ShellArgument } ] ;
@@ -29,6 +30,17 @@ ToolSelector = Arg("--root", Path) | Arg("--preset", Identifier)
              | Arg("--build-dir", Path) | "--help" ;
 Doctor      = "doctor", { Common } ;
 Graph       = "graph", { Common | Arg("--format", "dot" | "json") } ;
+Exec        = "exec", [ Arg("--root", Path) ], ("--list" | Identifier, [ "--", { ShellArgument } ]) ;
+Env         = "env", { EnvOption }, [ "--" ], ShellArgument, { ShellArgument } ;
+EnvOption   = Arg("--set", String) | Arg("--unset", String)
+            | Arg("--prepend", String) | Arg("--append", String)
+            | Arg("--chdir", Path) | "--clean" | "--help" ;
+Fs          = "fs", FsOp, { ShellArgument } ;
+FsOp        = "mkdir" | "copy" | "copy-if-different" | "copy-dir" | "rm"
+            | "mv" | "touch" | "chmod" | "symlink" | "cat" | "write"
+            | "compare" | "sha256" ;
+Which       = "which", ShellArgument, { ShellArgument } ;
+Host        = "host", [ "--rid" | "--os" | "--arch" | "--exe" ] ;
 
 Common      = Arg("--root", Path)
             | Arg("--preset", Identifier)
@@ -176,7 +188,41 @@ Candidate = record {
   "vcpkgRoot"?: Path;
 };
 
-HostTool = record { "program": Path; "args"?: list(String); };
+HostTool = record {
+  "program"?: Path;
+  "tool"?: Identifier;
+  "steps"?: list(ToolStep);
+  "args"?: list(String);
+  "cwd"?: Path;
+  "description"?: String;
+  "env"?: map(EnvKey, String);
+  "envPrepend"?: map(EnvKey, list(String));
+  "envAppend"?: map(EnvKey, list(String));
+  "variants"?: list(HostToolVariant);
+};
+
+HostToolVariant = record {
+  "when": HostWhen;
+  "program"?: Path;
+  "tool"?: Identifier;
+  "args"?: list(String);
+  "cwd"?: Path;
+  "env"?: map(EnvKey, String);
+  "envPrepend"?: map(EnvKey, list(String));
+  "envAppend"?: map(EnvKey, list(String));
+};
+
+HostWhen = record { "os"?: Choice; "arch"?: Choice; };
+
+ToolStep = record {
+  "program"?: Path;
+  "tool"?: Identifier;
+  "args"?: list(String);
+  "cwd"?: Path;
+  "env"?: map(EnvKey, String);
+  "envPrepend"?: map(EnvKey, list(String));
+  "envAppend"?: map(EnvKey, list(String));
+};
 
 Toolchain = record {
   "driver": Driver;
@@ -568,7 +614,7 @@ with debug information enabled.
 ```ebnf
 Task = record {
   "name": Identifier;
-  "builtin"?: "copy" | "mustache";
+  "builtin"?: "copy" | "copy_if_different" | "mustache";
   "tool"?: TargetName;
   "program"?: Path;
   "template"?: Path; "data"?: Path;
@@ -592,15 +638,21 @@ Test = record {
   `tools` entry. A module name takes precedence and must identify a
   host-runnable executable. Slate prepends the
   declared tool's `args` and resolves its `program` relative to the project
-  root or through `PATH`. A task's own `program` resolves relative to the
-  module or through `PATH`.
+  root or through `PATH`. A declared `HostTool` may also specify `env`,
+  `envPrepend`, and `envAppend` (using the host path-list separator `;` on
+  Windows and `:` on POSIX; entries in `envPrepend` preserve list order at the
+  front of the variable). For `preTasks`, Slate invokes the tool through
+  `slate env`; for `test.tool`, Slate merges tool environment settings before
+  preset `testEnvironment` and `test.environment`. A task's own `program`
+  resolves relative to the module or through `PATH`.
 - Outputs are nonempty, unique across producers, and strictly inside
-  `buildDir`. A builtin declares one output. `copy` takes one input.
-  `mustache` requires `template` and accepts optional JSON `data`. The
-  default Ninja task rule uses `restat = 1`. The parser accepts and ignores
-  per-task `restat`.
-- Module task builtins are `copy` and `mustache`. The generator's Jinja
-  templates render the Ninja graph, naming policy, and build arguments.
+  `buildDir`. A builtin declares one output. `copy` and `copy_if_different`
+  take one input. `mustache` requires `template` and accepts optional JSON
+  `data`. The default Ninja task rule uses `restat = 1`. The parser accepts and
+  ignores per-task `restat`.
+- Module task builtins are `copy`, `copy_if_different`, and `mustache`. The
+  generator's Jinja templates render the Ninja graph, naming policy, and build
+  arguments.
 - A test belongs to an executable, or to a `header_only` target with an
   explicit `program` or `tool`. These runner fields are mutually exclusive.
   `tool` resolves like a task tool and prepends its common arguments. Use
