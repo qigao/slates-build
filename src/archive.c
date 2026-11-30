@@ -1,7 +1,5 @@
 #include "build.h"
 
-#include <core/error_codes.h>
-#include <core/zstd.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -105,66 +103,6 @@ static uint32_t crc32_calc(const uint8_t *data, size_t len) {
   for (size_t i = 0; i < len; ++i)
     c = table[(c ^ data[i]) & 0xFFu] ^ (c >> 8);
   return c ^ 0xFFFFFFFFu;
-}
-
-/* ---- Zstd (via Salts::Core core/zstd.h) ---- */
-
-static void zstd_compress_buf(const uint8_t *src, size_t src_len, int level,
-                              ByteBuf *out) {
-  if (level != 0 &&
-      (level < zstd_min_level() || level > zstd_max_level()))
-    failf("fs zstd: level {} out of range [{}..{}]", level, zstd_min_level(),
-          zstd_max_level());
-  size_t bound = 0;
-  int rc = zstd_compress_bound(src_len, &bound);
-  if (rc != SALTS_OK)
-    failf("fs zstd: compress_bound failed ({})", rc);
-  buf_reserve(out, bound);
-  size_t written = 0;
-  rc = zstd_compress(out->data + out->len, bound, &written, src, src_len,
-                     level);
-  if (rc != SALTS_OK)
-    failf("fs zstd: compress failed ({})", rc);
-  out->len += written;
-}
-
-static void zstd_decompress_buf(const uint8_t *src, size_t src_len,
-                                ByteBuf *out) {
-  size_t expected = 0;
-  int rc = zstd_frame_content_size(src, src_len, &expected);
-  if (rc == SALTS_OK) {
-    if (expected == 0)
-      return;
-    buf_reserve(out, expected);
-    size_t written = 0;
-    rc = zstd_decompress(out->data + out->len, expected, &written, src,
-                         src_len);
-    if (rc != SALTS_OK)
-      failf("fs unzstd: decompress failed ({})", rc);
-    out->len += written;
-    return;
-  }
-  if (rc != SALTS_ENOTSUP)
-    failf("fs unzstd: invalid zstd frame ({})", rc);
-  /* Streaming frame without declared content size: grow buffer until it fits. */
-  size_t cap = src_len < 16384 ? 65536 : src_len * 4;
-  const size_t limit = (size_t)512 * 1024 * 1024;
-  for (;;) {
-    uint8_t *tmp = malloc(cap);
-    if (!tmp)
-      fail("fs unzstd: out of memory");
-    size_t written = 0;
-    rc = zstd_decompress(tmp, cap, &written, src, src_len);
-    if (rc == SALTS_OK) {
-      buf_push(out, tmp, written);
-      free(tmp);
-      return;
-    }
-    free(tmp);
-    if (rc != SALTS_ENOSPC || cap >= limit)
-      failf("fs unzstd: decompress failed ({})", rc);
-    cap = cap > limit / 2 ? limit : cap * 2;
-  }
 }
 
 /* ---- RFC 1951 DEFLATE Inflate ---- */
@@ -1323,7 +1261,6 @@ static void unpack_zip_buf(const uint8_t *data, size_t len,
 
 typedef enum {
   ARC_TAR,
-  ARC_TAR_ZST,
   ARC_TAR_GZ,
   ARC_ZIP
 } ArchiveFormat;
@@ -1331,20 +1268,15 @@ typedef enum {
 static ArchiveFormat parse_format_name(const char *fmt) {
   if (same(fmt, "tar"))
     return ARC_TAR;
-  if (same(fmt, "tar.zst") || same(fmt, "tzst") || same(fmt, "zst"))
-    return ARC_TAR_ZST;
   if (same(fmt, "tar.gz") || same(fmt, "tgz") || same(fmt, "gz"))
     return ARC_TAR_GZ;
   if (same(fmt, "zip"))
     return ARC_ZIP;
-  failf("fs pack: unknown archive format '{}' (expected tar, tar.zst, tar.gz, "
-        "or zip)",
+  failf("fs pack: unknown archive format '{}' (expected tar, tar.gz, or zip)",
         fmt);
 }
 
 static ArchiveFormat detect_format_by_name(const char *file) {
-  if (ends(file, ".tar.zst") || ends(file, ".tzst"))
-    return ARC_TAR_ZST;
   if (ends(file, ".tar.gz") || ends(file, ".tgz"))
     return ARC_TAR_GZ;
   if (ends(file, ".tar"))
@@ -1352,15 +1284,12 @@ static ArchiveFormat detect_format_by_name(const char *file) {
   if (ends(file, ".zip"))
     return ARC_ZIP;
   failf("fs pack: cannot infer archive format from '{}' (use --format or a "
-        ".tar/.tar.zst/.tar.gz/.zip extension)",
+        ".tar/.tar.gz/.zip extension)",
         file);
 }
 
 static ArchiveFormat detect_format_by_magic(const uint8_t *data, size_t len,
                                             const char *file) {
-  if (len >= 4 && data[0] == 0x28u && data[1] == 0xB5u && data[2] == 0x2Fu &&
-      data[3] == 0xFDu)
-    return ARC_TAR_ZST;
   if (len >= 2 && data[0] == 0x1Fu && data[1] == 0x8Bu)
     return ARC_TAR_GZ;
   if (len >= 4 && data[0] == 'P' && data[1] == 'K' &&
@@ -1382,50 +1311,9 @@ static int parse_int_arg(const char *text, const char *where) {
   return (int)v;
 }
 
-int run_fs_zstd_command(int count, char **args, bool decompress) {
-  int level = 0;
-  int i = 1;
-  for (; i < count; ++i) {
-    if (same(args[i], "--")) {
-      ++i;
-      break;
-    }
-    if (!decompress && (same(args[i], "-l") || same(args[i], "--level"))) {
-      if (i + 1 >= count)
-        fail("fs zstd: missing value for --level");
-      level = parse_int_arg(args[++i], "fs zstd --level");
-    } else if (!decompress && starts(args[i], "--level=")) {
-      level = parse_int_arg(args[i] + 8, "fs zstd --level");
-    } else if (starts(args[i], "-")) {
-      failf("fs {}: unknown option '{}'", decompress ? "unzstd" : "zstd",
-            args[i]);
-    } else {
-      break;
-    }
-  }
-  if (count - i != 2)
-    failf("fs {}: expected SRC DST", decompress ? "unzstd" : "zstd");
-  const char *base = cwd();
-  const char *src = path(base, args[i]);
-  const char *dst = path(base, args[i + 1]);
-  size_t src_len = 0;
-  const uint8_t *src_data = (const uint8_t *)read_file(src, &src_len);
-  ByteBuf out = {0};
-  if (decompress)
-    zstd_decompress_buf(src_data, src_len, &out);
-  else
-    zstd_compress_buf(src_data, src_len, level, &out);
-  mkdirs(parent(dst));
-  write_file(dst, (const char *)(out.data ? out.data : (const uint8_t *)""),
-             out.len);
-  buf_free(&out);
-  return EXIT_SUCCESS;
-}
-
 int run_fs_pack_command(int count, char **args) {
   const char *fmt_name = NULL;
   const char *pack_cwd = NULL;
-  int level = 0;
   int i = 1;
   for (; i < count; ++i) {
     if (same(args[i], "--")) {
@@ -1444,14 +1332,6 @@ int run_fs_pack_command(int count, char **args) {
       pack_cwd = args[++i];
     } else if (starts(args[i], "--cwd=")) {
       pack_cwd = args[i] + 6;
-    } else if (same(args[i], "--level") || same(args[i], "-l")) {
-      if (i + 1 >= count)
-        fail("fs pack: missing value for --level");
-      level = parse_int_arg(args[++i], "fs pack --level");
-    } else if (starts(args[i], "--level=")) {
-      level = parse_int_arg(args[i] + 8, "fs pack --level");
-    } else if (same(args[i], "--zstd") || same(args[i], "-z")) {
-      fmt_name = "tar.zst";
     } else if (starts(args[i], "-")) {
       failf("fs pack: unknown option '{}'", args[i]);
     } else {
@@ -1495,8 +1375,6 @@ int run_fs_pack_command(int count, char **args) {
     if (fmt == ARC_TAR) {
       out = tar;
       tar = (ByteBuf){0};
-    } else if (fmt == ARC_TAR_ZST) {
-      zstd_compress_buf(tar.data, tar.len, level, &out);
     } else {
       gzip_compress_buf(tar.data, tar.len, &out);
     }
@@ -1548,10 +1426,7 @@ int run_fs_unpack_command(int count, char **args) {
     unpack_tar_buf(data, len, dest, strip);
   } else {
     ByteBuf tar = {0};
-    if (fmt == ARC_TAR_ZST)
-      zstd_decompress_buf(data, len, &tar);
-    else
-      gzip_decompress_buf(data, len, &tar);
+    gzip_decompress_buf(data, len, &tar);
     unpack_tar_buf(tar.data, tar.len, dest, strip);
     buf_free(&tar);
   }

@@ -3,9 +3,6 @@
     "salts_core": {
       "kind": "prebuilt",
       "public": {
-        "defines": {
-          "HAS_ZSTD": "1"
-        },
         "requiredIncludeDirs": [
           "${envPath:SALTS_BASE_ROOT}/include"
         ]

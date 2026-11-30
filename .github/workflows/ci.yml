@@ -91,7 +91,7 @@ jobs:
             --ar $ar `
             --driver '${{ matrix.compiler }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package (.zip/.tar.gz + .tar.zst) and verify relocated CLI
+      - name: Package (.zip/.tar.gz) and verify relocated CLI
         shell: pwsh
         run: ./.github/package-slate.ps1 -Platform '${{ matrix.platform }}'
       - uses: actions/upload-artifact@v4

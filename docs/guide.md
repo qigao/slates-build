@@ -129,17 +129,15 @@ companion module that references `pkg.json`. Consumers can load the companion
 through `libraries` and use the exported target name in `deps`.
 [See the sample SDK](examples.md#export-and-consume-an-sdk)
 
-## Archive and zstd helpers
+## Archive helpers
 
-`slate fs` includes built-in zstd compression (via `Salts::Core`) and portable
-archive support for `.tar`, `.tar.zst`, `.tar.gz`, and `.zip`:
+`slate fs` includes built-in portable archive support for `.tar`, `.tar.gz`,
+and `.zip`:
 
 ```sh
-slate fs zstd -l 3 data.bin data.bin.zst
-slate fs unzstd data.bin.zst data.out
-slate fs pack -C dist my-sdk.tar.zst my-sdk
+slate fs pack -C dist my-sdk.tar.gz my-sdk
 slate fs pack -C dist my-sdk.zip my-sdk
-slate fs unpack --strip 1 my-sdk.tar.zst unpacked/
+slate fs unpack --strip 1 my-sdk.tar.gz unpacked/
 ```
 
 ## Run Ninja subtools

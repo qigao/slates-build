@@ -439,14 +439,8 @@ def main() -> int:
         write_text(fs_work / "SHA256SUMS", f"{expected_hash}  a.txt\n")
         run_at(work, [str(builder), "fs", "sha256", "--check", norm(fs_work / "SHA256SUMS")])
 
-        # zstd / unzstd
-        payload = b"Slate zstd & deflate test payload! " * 400 + bytes(range(256))
-        (fs_work / "payload.bin").write_bytes(payload)
-        run_at(work, [str(builder), "fs", "zstd", "-l", "3", norm(fs_work / "payload.bin"), norm(fs_work / "payload.zst")])
-        run_at(work, [str(builder), "fs", "unzstd", norm(fs_work / "payload.zst"), norm(fs_work / "payload.out")])
-        assert (fs_work / "payload.out").read_bytes() == payload
-
-        # pack / unpack (.tar, .tar.zst, .tar.gz, .zip) + stdlib interop + --strip
+        # pack / unpack (.tar, .tar.gz, .zip) + stdlib interop + --strip
+        payload = b"Slate deflate & archive test payload! " * 400 + bytes(range(256))
         arc_src = fs_work / "arc-stage" / "pkg"
         (arc_src / "sub" / "中文 dir").mkdir(parents=True)
         (arc_src / "sub" / "中文 dir" / "blob.bin").write_bytes(payload)
@@ -458,7 +452,7 @@ def main() -> int:
             os.chmod(sh_file, 0o755)
             os.symlink("note.txt", arc_src / "note_link.txt")
 
-        for ext in [".tar", ".tar.zst", ".tar.gz", ".zip"]:
+        for ext in [".tar", ".tar.gz", ".zip"]:
             arc_file = fs_work / f"bundle{ext}"
             run_at(
                 work,

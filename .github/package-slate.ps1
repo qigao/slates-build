@@ -19,14 +19,11 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $primaryExt = if ($IsWindows) { 'zip' } else { 'tar.gz' }
 $primaryArchive = Join-Path $output "$name.$primaryExt"
-$zstArchive = Join-Path $output "$name.tar.zst"
 
 & $slateBin fs pack -C $staging $primaryArchive $name
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& $slateBin fs pack -C $staging $zstArchive $name
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-foreach ($archive in @($primaryArchive, $zstArchive)) {
+foreach ($archive in @($primaryArchive)) {
     $tag = [IO.Path]::GetFileName($archive)
     $relocated = (New-Item -ItemType Directory -Path (Join-Path 'out/package verification' $tag) -Force).FullName
     & $slateBin fs unpack $archive $relocated
