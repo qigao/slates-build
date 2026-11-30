@@ -1289,10 +1289,30 @@ file(WRITE "${env_project}/src/env_probe.c" [=[
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 static const char *val(const char *k) {
   const char *v = getenv(k);
   return v ? v : "<unset>";
 }
+#ifdef _WIN32
+int wmain(int argc, wchar_t **argv) {
+  if (argc == 3 && wcscmp(argv[1], L"--write") == 0) {
+    FILE *f = _wfopen(argv[2], L"wb");
+    if (!f) return 2;
+    fprintf(f, "SET=%s\nLIST=%s\n", val("SLATE_TOOL_SET"), val("SLATE_TOOL_LIST"));
+    fclose(f);
+    return 0;
+  }
+  printf("SET=%s|LIST=%s|UNSET=%s|CLEAN=%s\n",
+         val("SLATE_TOOL_SET"), val("SLATE_TOOL_LIST"),
+         val("SLATE_TO_UNSET"), val("SLATE_CLEAN_ONLY"));
+  if (argc == 2 && wcscmp(argv[1], L"--check-test") == 0) {
+    if (strcmp(val("SLATE_TOOL_SET"), "overridden") != 0) return 11;
+    if (strcmp(val("SLATE_TOOL_KEEP"), "from-tool") != 0) return 12;
+  }
+  return 0;
+}
+#else
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--write") == 0) {
     FILE *f = fopen(argv[2], "wb");
@@ -1310,10 +1330,13 @@ int main(int argc, char **argv) {
   }
   return 0;
 }
+#endif
 ]=])
 file(WRITE "${env_project}/src/module.json" [=[
 {"targets":{
-  "env_probe":{"kind":"executable","sources":{"files":["env_probe.c"]}}
+  "env_probe":{"kind":"executable","sources":{"files":["env_probe.c"]},
+    "variants":[{"when":{"os":"windows","driver":["clang","gcc","llvm-mingw"]},
+                 "private":{"linkFlags":["-municode"]}}]}
 }}
 ]=])
 file(WRITE "${env_project}/slate.json" [=[
