@@ -340,6 +340,29 @@ static void init_artifact(Project *p, Module *m, const char *name,
   }
 }
 
+static const char *declare_target(Settings *declared, const char *file,
+                                  const Json *data, const char *default_name) {
+  const Json *field = member(data, "name");
+  const char *name = default_name ? optional_string(field, file)
+                                  : string(field, file);
+  if (!name)
+    name = default_name;
+  if (!identifier(name))
+    failf("{}: invalid target name '{}'", file, name);
+  const Setting *other = setting(declared, name);
+  if (other)
+    failf("duplicate target name '{}' in '{}' and '{}'", name, other->origin,
+          file);
+  put(declared, name, data, file);
+  return name;
+}
+
+static void append_module(Graph *g, Module *m) {
+  g->modules =
+      reserve(g->modules, g->count + 1, &g->capacity, sizeof(*g->modules));
+  g->modules[g->count++] = m;
+}
+
 static void add_module(Graph *g, Settings *declared, const char *file,
                        const char *default_name, const Json *data,
                        const char *matched_source, bool direct) {
@@ -352,16 +375,7 @@ static void add_module(Graph *g, Settings *declared, const char *file,
                   member(data, "modules")))
     failf("{}: name, include and modules belong at the top level of the manifest",
           file);
-  const char *name = optional_string(member(data, "name"), file);
-  if (!name)
-    name = default_name;
-  if (!identifier(name))
-    failf("{}: invalid target name '{}'", file, name);
-  const Setting *other = setting(declared, name);
-  if (other)
-    failf("duplicate target name '{}' in '{}' and '{}'", name, other->origin,
-          file);
-  put(declared, name, data, file);
+  const char *name = declare_target(declared, file, data, default_name);
   Project *p = g->project;
   const Json *test_only = member(data, "testOnly");
   if (test_only && json_type(test_only) != JSON_BOOL)
@@ -503,9 +517,7 @@ static void add_module(Graph *g, Settings *declared, const char *file,
   m->sources.count = used;
   if (matched_source)
     unique(&m->sources, matched_source);
-  g->modules =
-      reserve(g->modules, g->count + 1, &g->capacity, sizeof(*g->modules));
-  g->modules[g->count++] = m;
+  append_module(g, m);
 }
 
 static bool matches_files(const Strings *patterns, const char *name) {
@@ -585,6 +597,10 @@ static const char *module_file(const char *base, const char *directory,
   return path(path(base, directory), "module.json");
 }
 
+static bool has_sdk_metadata(const Json *data) {
+  return member(data, "abi") || member(data, "version");
+}
+
 static void collect_manifest(Project *p, Settings *loaded, Strings *stack,
                              const char *file, const char *from, bool library) {
   if (contains(stack, file))
@@ -598,8 +614,11 @@ static void collect_manifest(Project *p, Settings *loaded, Strings *stack,
   if (stack->count >= 128)
     failf("{}: module includes are too deep", file);
   const Json *data = load_json(file);
-  put(loaded, file, data, from);
+  // Only library manifests can register an installed SDK directly.
+  put(loaded, file, data, library ? from : NULL);
   unique(&p->inputs, file);
+  if (library && has_sdk_metadata(data))
+    return;
   Strings includes = {0}, directories = {0};
   read_strings(&includes, member(data, "include"), file);
   read_strings(&directories, member(data, "modules"), file);
@@ -628,9 +647,16 @@ void load_modules(Graph *g) {
   for (size_t i = 0; i < entries.count; ++i)
     collect_manifest(p, &loaded, &stack, path(p->root, entries.items[i]),
                      "moduleFiles", false);
-  for (size_t i = 0; i < p->libraries.count; ++i)
-    collect_manifest(p, &loaded, &stack, p->libraries.items[i], "libraries",
-                     true);
+  for (size_t i = 0; i < p->library_count; ++i) {
+    const LibraryPath *library = &p->libraries[i];
+    const char *where = format_string("{}.libraries", library->fragment);
+    const char *problem = NULL;
+    const char *value = expand_env(p, library->path, where, &problem, true);
+    if (!value)
+      fail(problem);
+    collect_manifest(p, &loaded, &stack, path(parent(library->fragment), value),
+                     where, true);
+  }
   Strings manifests = {0};
   for (size_t i = 0; i < loaded.count; ++i)
     push(&manifests, loaded.items[i].name);
@@ -638,7 +664,20 @@ void load_modules(Graph *g) {
   Settings declared = {0};
   for (size_t i = 0; i < manifests.count; ++i) {
     const char *file = manifests.items[i];
-    const Json *data = setting(&loaded, file)->value;
+    const Setting *manifest = setting(&loaded, file);
+    const Json *data = manifest->value;
+    if (manifest->origin && has_sdk_metadata(data)) {
+      Module *m = take(sizeof(*m));
+      m->name = declare_target(&declared, file, data, NULL);
+      m->directory = parent(file);
+      m->manifest = file;
+      m->data = data;
+      m->kind = MODULE_PREBUILT;
+      m->tools = &p->target;
+      m->direct_sdk = true;
+      append_module(g, m);
+      continue;
+    }
     const Json *targets = member(data, "targets");
     const Json *for_each = member(data, "forEach");
     if (member(data, "kind"))

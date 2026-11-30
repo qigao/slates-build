@@ -113,20 +113,22 @@ exported include directory a header mapping. Set `"version": "1.2.3"`
 to publish the version in both metadata formats. Install the development
 component and the runtime component if the SDK includes shared libraries.
 
+List the installed package in the consuming project's `slate.json` and
+use the package's `name` in `deps`.
+
 ```json
 {
-  "kind": "external",
-  "package": {
-    "provider": "salts",
-    "file": "${env:SDK_ROOT}/share/slate/mylib/pkg.json"
-  }
+  "env": ["SDK_ROOT"],
+  "libraries": ["${envPath:SDK_ROOT}/share/slate/mylib/pkg.json"]
 }
 ```
 
-List `SDK_ROOT` in `env` in the downstream `slate.json` and set its absolute
-path in `.env` or the process environment. A publisher can also ship a
-companion module that references `pkg.json`. Consumers can load the companion
-through `libraries` and use the exported target name in `deps`.
+Set `SDK_ROOT` in `.env` or the process environment. Headers, link libraries,
+and runtime files resolve relative to `pkg.json`. For a direct import from
+`<prefix>/share/slate/<target>/pkg.json`, a downstream SDK installation
+copies the package's headers and link inputs with their prefix-relative paths.
+The `salts` provider in a module or an SDK companion remains
+available for a local alias or additional usage requirements and install rules.
 [See the sample SDK](examples.md#export-and-consume-an-sdk)
 
 ## Archive helpers
@@ -482,8 +484,8 @@ the appropriate CUDA link libraries for that platform.
 
 ## Share a library manifest across projects
 
-Put reusable library targets in a module manifest. The sample consumer's
-`slate.json` loads the installed SDK companion using this entry.
+Use `libraries` to load reusable module manifests into a project. A manifest
+can declare targets from source, explicit usage, or a package provider.
 
 ```json
 {
@@ -494,7 +496,7 @@ Put reusable library targets in a module manifest. The sample consumer's
 The companion defines `stats` as an external target backed by the installed
 `pkg.json`. The application adds `"private": { "deps": ["stats"] }` to its
 module manifest. Use `public.deps` if the library is part of the consumer's
-public API. [Run the complete example](examples.md#export-and-consume-an-sdk)
+public API.
 
 `libraries` entries resolve from their declaring preset fragment. A library
 manifest can also `include` other module manifests. Paths in each library

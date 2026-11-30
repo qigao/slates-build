@@ -278,11 +278,14 @@ Defines = map(String, String | null) ;
   manifest paths and may be used alongside `modules`. Both lists resolve
   paths from the project root and require existing files inside it. The same
   manifest path is loaded once, including when listed in both fields.
-- `libraries` accepts explicit paths to reusable module manifests, for
-  example an SDK's companion `module.json`. Paths resolve from the preset fragment
-  that declares them and may point outside the project root. Lists from
-  included fragments are combined. Library targets use the same target names
-  and dependency fields as other modules in the project.
+- `libraries` accepts paths to installed SDK `pkg.json` files and reusable
+  module manifests. An SDK registers its `name` as a target and supplies its
+  public usage and runtime files through the same checks as the `salts`
+  provider. Paths support `${env:NAME}` and `${envPath:NAME}`. Relative paths
+  resolve from the declaring preset fragment and may point outside the project
+  root. Lists from included fragments are combined. Slate loads each resolved
+  manifest path once and rejects distinct manifests that declare the same
+  target name.
 - The selected preset must resolve to a `config` after inheritance. Preset
   inheritance applies base settings first. Styles apply their base styles first.
   The module layers project options, preset styles, module styles, module

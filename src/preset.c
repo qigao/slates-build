@@ -53,13 +53,15 @@ static void load_fragment(Project *p, const char *file, Strings *stack) {
       continue;
     if (same(key, "libraries")) {
       const char *where = format_string("{}.libraries", file);
-      const char *directory = parent(file);
       Strings libraries = {0};
       read_strings(&libraries, value, where);
+      p->libraries = reserve(p->libraries, p->library_count + libraries.count,
+                             &p->library_capacity, sizeof(*p->libraries));
       for (size_t j = 0; j < libraries.count; ++j) {
         if (!*libraries.items[j])
           failf("{}: expected a nonempty library manifest path", where);
-        unique(&p->libraries, path(directory, libraries.items[j]));
+        p->libraries[p->library_count++] =
+            (LibraryPath){libraries.items[j], file};
       }
       continue;
     }

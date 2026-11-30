@@ -9,10 +9,10 @@ SDK. Each project has its own `slate.json` and build directory.
 
 ## Export and consume an SDK
 
-Add the `bin/` directory of [Slate v0.1.15 or later](https://github.com/qigao/slates-build/releases)
-to the front of `PATH`. You can also [build the CLI from source](guide.md#bootstrap-the-generator).
-You need Ninja and a native C toolchain. Run the commands from the repository
-root and use the same toolchain preset for the producer and consumer.
+Build the Slate CLI from source and add its `bin/` directory to the front
+of `PATH`. You need Ninja and a native C toolchain. Run the commands from
+the repository root and use the same toolchain preset for the producer and
+consumer. [Build instructions](guide.md#bootstrap-the-generator)
 
 <a id="build-and-run-the-example"></a>
 
@@ -97,12 +97,12 @@ metadata files.
 ## Consume the SDK
 
 The independent [`apps/consumer/slate.json`](https://github.com/qigao/slates-build/blob/main/apps/consumer/slate.json)
-lists the installed companion in `libraries`. The path is relative to the
+lists the installed `pkg.json` in `libraries`. The path is relative to the
 consumer's project directory.
 
 ```json
 {
-  "libraries": ["../dist/stats-sdk/share/slate/stats/module.json"]
+  "libraries": ["../dist/stats-sdk/share/slate/stats/pkg.json"]
 }
 ```
 

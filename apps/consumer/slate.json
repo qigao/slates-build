@@ -3,7 +3,7 @@
   "env": ["VSDEVCMD_BAT"],
   "defaultPreset": "release",
   "modules": ["stats-demo"],
-  "libraries": ["../dist/stats-sdk/share/slate/stats/module.json"],
+  "libraries": ["../dist/stats-sdk/share/slate/stats/pkg.json"],
   "presets": {
     "release": {
       "config": "release",

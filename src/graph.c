@@ -229,7 +229,7 @@ static void visit_module(Graph *g, Module *m, Strings *stack) {
   m->state = 1;
   m->selected = true;
   push(stack, m->name);
-  if (m->package)
+  if (m->package || m->direct_sdk)
     resolve_package(g->project, m);
   if (m->kind == MODULE_EXECUTABLE || m->kind == MODULE_SHARED) {
     Project *p = g->project;

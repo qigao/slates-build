@@ -253,14 +253,15 @@ def main() -> int:
         )
         write_text(
             work / "modules" / "shared" / "include" / "shared_api.h",
-            f"#pragma once\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n"
-            f"int shared_value(void);\n"
-            f"#ifdef __cplusplus\n}}\n#endif\n",
+            "#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
+            f"#ifdef FIXTURE_SHARED_BUILD\n{export_macro}\n#endif\n"
+            "int shared_value(void);\n"
+            "#ifdef __cplusplus\n}\n#endif\n",
         )
         write_text(
             work / "modules" / "shared" / "shared.c",
-            f'#include "shared_api.h"\n#include "math_api.h"\n'
-            f"{export_macro} int shared_value(void) {{ return math_add(12, 12); }}\n",
+            '#include "shared_api.h"\n#include "math_api.h"\n'
+            "int shared_value(void) { return math_add(12, 12); }\n",
         )
         write_json(
             work / "modules" / "shared" / "module.json",
@@ -269,7 +270,7 @@ def main() -> int:
                 "kind": "shared",
                 "sources": {"files": ["shared.c"]},
                 "public": {"includeDirs": ["include"]},
-                "private": {"deps": ["math"]},
+                "private": {"deps": ["math"], "defines": {"FIXTURE_SHARED_BUILD": None}},
                 "install": {
                     "exportTarget": True,
                     "headers": [{"from": "include", "to": "include"}],
@@ -382,37 +383,103 @@ def main() -> int:
         consumer = work / "sdk-consumer"
         write_json(consumer / "config" / "native.json", native_cfg)
         write_text(consumer / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
-        write_json(
-            consumer / "slate.json",
-            {
-                "include": ["config/native.json"],
-                "defaultPreset": "debug",
-                "modules": ["app"],
-                "presets": {"debug": {"config": "debug", "cStd": "c11", "tests": True}},
-            },
-        )
+        consumer_project = {
+            "include": ["config/native.json"],
+            "defaultPreset": "debug",
+            "modules": ["app"],
+            "presets": {"debug": {"config": "debug", "cStd": "c11", "tests": True}},
+        }
         write_text(
             consumer / "app" / "main.c",
             '#include "shared_api.h"\nint main(void) { return shared_value() == 34 ? 0 : 1; }\n',
         )
+        consumer_app = {
+            "kind": "executable",
+            "sources": {"files": ["main.c"]},
+            "private": {"deps": ["ext_shared"]},
+            "test": {"name": "consume.sdk"},
+        }
+        companion = {
+            "kind": "external",
+            "name": "ext_shared",
+            "package": {"provider": "salts", "file": "pkg.json"},
+        }
+        write_json(pkg_json.with_name("module.json"), companion)
+        consumer_project["libraries"] = [norm(pkg_json.with_name("module.json"))]
+        write_json(consumer / "slate.json", consumer_project)
+        app_manifest = consumer / "app" / "module.json"
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        run_at(consumer, [str(builder), "test", "--target", "consumer_app"])
+
+        # Load the same producer manifest without a wrapper after relocating the SDK.
+        moved_sdk = work / "relocated SDK"
+        stage.rename(moved_sdk)
+        moved_pkg = moved_sdk / pkg_json.relative_to(stage)
+        moved_pkg.with_name("module.json").unlink()
+        sdk_fragment = consumer / "config" / "sdk.json"
+        sdk_env = "SLATE_FIXTURE_SDK"
+        sdk_path = "share/slate/shared/pkg.json"
+        env_pkg = f"${{envPath:{sdk_env}}}/{sdk_path}"
+        write_json(sdk_fragment, {"libraries": [env_pkg]})
+        consumer_project["include"].append("config/sdk.json")
+        consumer_project["env"] = [sdk_env]
+        del consumer_project["libraries"]
+        write_json(consumer / "slate.json", consumer_project)
+        consumer_app["private"]["deps"] = [pkg_data["name"]]
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        test_sdk = [str(builder), "test", "--target", "consumer_app", "--build-dir", "direct-build"]
+        env = dict(os.environ)
+        env.pop(sdk_env, None)
+        run_at(consumer, test_sdk, env=env, expect_fail=f"{sdk_env} is required")
+        write_text(consumer / ".env", f"SLATE_TEST_CC={norm(cc)}\n{sdk_env}=../{moved_sdk.name}\n")
+        run_at(consumer, test_sdk, env=env)
+
+        # A duplicate path in a nested fragment resolves to the same package.
+        relative_pkg = f"../../{moved_sdk.name}/{sdk_path}"
+        write_json(sdk_fragment, {"libraries": [relative_pkg, env_pkg]})
+        run_at(consumer, test_sdk, env=env)
+
+        duplicate = moved_pkg.with_name("other.json")
+        write_json(duplicate, pkg_data)
+        write_json(sdk_fragment, {"libraries": [relative_pkg, norm(duplicate)]})
+        run_at(consumer, test_sdk, env=env, expect_fail="duplicate target name 'shared'")
+        write_json(sdk_fragment, {"libraries": [relative_pkg]})
+        run_at(consumer, test_sdk, env=env)
+        write_json(moved_pkg, {**pkg_data, "abi": "invalid"})
+        run_at(consumer, ["ninja", "-C", "direct-build"], env=env, expect_fail="is incompatible with")
+        write_json(moved_pkg, pkg_data)
+
+        # A downstream SDK can carry the dependency without a separate install mapping.
+        write_text(
+            consumer / "app" / "adapter.c",
+            '#include "shared_api.h"\nint adapter_value(void) { return shared_value(); }\n',
+        )
         write_json(
-            consumer / "app" / "module.json",
+            app_manifest,
             {
-                "targets": {
-                    "ext_shared": {
-                        "kind": "external",
-                        "package": {"provider": "salts", "file": norm(pkg_json)},
-                    },
-                    "consumer_app": {
-                        "kind": "executable",
-                        "sources": {"files": ["main.c"]},
-                        "private": {"deps": ["ext_shared"]},
-                        "test": {"name": "consume.sdk"},
-                    },
-                }
+                "name": "adapter",
+                "kind": "static",
+                "sources": {"files": ["adapter.c"]},
+                "public": {"deps": [pkg_data["name"]]},
+                "install": {"exportTarget": True},
             },
         )
-        run_at(consumer, [str(builder), "test", "--target", "consumer_app"])
+        reexport = consumer / "reexported SDK"
+        run_at(
+            consumer,
+            [str(builder), "install", "--target", "adapter", "--prefix", norm(reexport)],
+            env=env,
+        )
+        reexport_pkg = reexport / "share" / "slate" / "adapter" / "pkg.json"
+        write_json(sdk_fragment, {"libraries": [norm(reexport_pkg)]})
+        consumer_app["private"]["deps"] = ["adapter"]
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        write_text(
+            consumer / "app" / "main.c",
+            '#include "shared_api.h"\nint adapter_value(void);\n'
+            'int main(void) { return adapter_value() == 34 ? 0 : 1; }\n',
+        )
+        run_at(consumer, test_sdk, env=env)
 
         # ---- 2. Relocated install tree template verification ----
         if ns.install_tree:
