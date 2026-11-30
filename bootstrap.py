@@ -71,7 +71,17 @@ def main() -> int:
     if not cc and is_win:
         mingw = os.environ.get("LLVM_MINGW_ROOT") or dotenv.get("LLVM_MINGW_ROOT") or ""
         if mingw:
-            cc = str((Path(mingw) / "bin" / "x86_64-w64-mingw32-clang.exe").resolve())
+            machine = platform.machine().lower()
+            arch = {
+                "amd64": "x86_64",
+                "x86_64": "x86_64",
+                "arm64": "aarch64",
+                "aarch64": "aarch64",
+                "x86": "i686",
+            }.get(machine)
+            if not arch:
+                raise SystemExit(f"bootstrap.py: unsupported Windows host {machine} (set --cc or CC)")
+            cc = str((root / mingw / "bin" / f"{arch}-w64-mingw32-clang.exe").resolve())
     if not cc:
         cc = shutil.which("clang") or shutil.which("gcc") or ""
     if not cc:
@@ -159,7 +169,7 @@ def main() -> int:
             f'"{cmeta}/lib/libcmeta_cmeta.a"',
             f'"{salts_base}/lib/libsalts.so"',
         ]
-        rpath = f'-Wl,-rpath,$ORIGIN/../lib -Wl,-rpath,"{salts_base}/lib" -Wl,-rpath,"{salts_utils}/lib"'
+        rpath = f"'-Wl,-rpath,$$ORIGIN/../lib' -Wl,-rpath,\"{salts_base}/lib\" -Wl,-rpath,\"{salts_utils}/lib\""
         exe_out = str((bin_dir / "slate").resolve()).replace("\\", "/")
 
     lines = [

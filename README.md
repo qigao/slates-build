@@ -18,16 +18,18 @@ Download a CLI archive for your host from [GitHub Releases](https://github.com/q
 Extract it and put its `bin/` directory on `PATH`. Slate uses Ninja 1.10 or later
 and the compiler selected by your project's toolchain.
 
-Build Slate itself directly with Slate and Ninja (zero CMake). Slate links **SaltsBase 0.1.8**, **SaltsUtils 0.1.6**, and **CMeta 0.1.8**. [Native CI](.github/workflows/ci.yml) downloads and checks the [pinned SDK archives and bootstrap Slate](.github/ci-inputs.json), runs a two-stage self-host build, executes `tests/native.py`, and packages `.zip`/`.tar.gz` archives on Windows x64, Linux x64 and ARM64, and macOS ARM64.
+Build Slate itself directly with Slate and Ninja. Slate CI pins **SaltsBase 0.1.11**, **SaltsUtils 0.1.11**, and **CMeta 0.1.12**. Native CI verifies the SDK archives and bootstrap Slate, runs a two-stage self-host build and `tests/native.py`, and packages `.zip` or `.tar.gz` archives for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64. [Native CI](.github/workflows/ci.yml) · [Pinned inputs](.github/ci-inputs.json)
 
 Set `SALTS_BASE_ROOT`, `SALTS_UTILS_ROOT`, `CMETA_ROOT`, and (on Windows) `LLVM_MINGW_ROOT` in `.env` (see [`.env.example`](.env.example)), then build and install with Slate:
 
 ```sh
-slate build --preset release-mingw
-slate install --preset release-mingw --components runtime --prefix out/install
+slate build --preset release
+slate install --preset release --components runtime --prefix out/install
 ```
 
-On a brand-new platform with no prebuilt `slate` binary yet, run the zero-CMake cold bootstrapper:
+On Windows with LLVM-MinGW, append `--compiler llvm-mingw` to both commands. For a build targeting a different architecture, pass `--platform` and provide SDKs built for that target.
+
+On a platform with no prebuilt `slate` binary, run the cold bootstrapper:
 
 ```sh
 python3 bootstrap.py

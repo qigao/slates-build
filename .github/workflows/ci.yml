@@ -22,6 +22,11 @@ jobs:
             platform: windows-x64
             preset: release-mingw
             compiler: llvm-mingw
+          - runner: windows-11-arm
+            profile: windows-llvm-mingw-arm64
+            platform: windows-arm64
+            preset: release
+            compiler: llvm-mingw
           - runner: ubuntu-24.04
             profile: linux-clang-x64
             platform: linux-x64
@@ -62,18 +67,20 @@ jobs:
       - name: Stage-1 build and install with bootstrap Slate
         shell: pwsh
         run: |
-          & $env:BOOTSTRAP_SLATE build --preset '${{ matrix.preset }}' --compiler '${{ matrix.compiler }}' --build-dir out/ci-stage1
+          $selection = @('--platform', '${{ matrix.platform }}', '--preset', '${{ matrix.preset }}', '--compiler', '${{ matrix.compiler }}')
+          & $env:BOOTSTRAP_SLATE build @selection --build-dir out/ci-stage1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $env:BOOTSTRAP_SLATE install --preset '${{ matrix.preset }}' --compiler '${{ matrix.compiler }}' --build-dir out/ci-stage1 --components runtime --prefix out/ci-stage1-install
+          & $env:BOOTSTRAP_SLATE install @selection --build-dir out/ci-stage1 --components runtime --prefix out/ci-stage1-install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage-2 self-host build and install
         shell: pwsh
         run: |
           $suffix = if ($IsWindows) { '.exe' } else { '' }
           $stage1 = (Resolve-Path "./out/ci-stage1-install/bin/slate$suffix").Path
-          & $stage1 build --preset '${{ matrix.preset }}' --compiler '${{ matrix.compiler }}' --build-dir out/ci
+          $selection = @('--platform', '${{ matrix.platform }}', '--preset', '${{ matrix.preset }}', '--compiler', '${{ matrix.compiler }}')
+          & $stage1 build @selection --build-dir out/ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $stage1 install --preset '${{ matrix.preset }}' --compiler '${{ matrix.compiler }}' --build-dir out/ci --components runtime --prefix out/ci-install
+          & $stage1 install @selection --build-dir out/ci --components runtime --prefix out/ci-install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run native qualification suite (zero CMake)
         shell: pwsh
@@ -81,13 +88,11 @@ jobs:
           $suffix = if ($IsWindows) { '.exe' } else { '' }
           $slate = (Resolve-Path "./out/ci-install/bin/slate$suffix").Path
           $cc = if ($env:CC) { $env:CC } else { (Get-Command clang -CommandType Application | Select-Object -First 1).Source }
-          $cxx = if ($IsWindows) { Join-Path (Split-Path $cc -Parent) 'x86_64-w64-mingw32-clang++.exe' } else { (Get-Command clang++ -CommandType Application | Select-Object -First 1).Source }
           $ar = if ($IsWindows) { Join-Path (Split-Path $cc -Parent) 'llvm-ar.exe' } else { (Get-Command llvm-ar -CommandType Application | Select-Object -First 1).Source }
           & $slate exec test-native -- `
             --builder $slate `
             --install-tree (Resolve-Path './out/ci-install').Path `
             --cc $cc `
-            --cxx $cxx `
             --ar $ar `
             --driver '${{ matrix.compiler }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -99,3 +104,23 @@ jobs:
           name: slate-${{ matrix.platform }}
           path: out/packages/*
           if-no-files-found: error
+
+  windows-arm64-emulated-slate:
+    name: Windows ARM64 host detection from x64 Slate
+    needs: native
+    runs-on: windows-11-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: slate-windows-x64
+          path: packages
+      - name: Detect native ARM64 from the x64 package
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem -LiteralPath packages -File -Filter '*.zip'
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath unpacked
+          $slate = Get-ChildItem -LiteralPath unpacked -File -Recurse -Filter 'slate.exe'
+          $rid = & $slate.FullName host --rid
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($rid -ne 'windows-arm64') { throw "Expected windows-arm64, got $rid." }

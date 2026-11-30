@@ -315,8 +315,13 @@ Candidates are tried in list order. The generator checks host restrictions,
 resolves the four required executables and any launcher, and validates a
 configured `sysroot` directory. The compiler probe checks the effective
 target OS and architecture for GNU-style drivers and the reported target
-architecture for MSVC. `versionContains` is a case-sensitive substring on
-the first reported compiler version line. This probe runs for public
+architecture for MSVC. Use Slate architecture names in manifests, such as
+`x64`, `x86`, `arm64`, `arm`, `riscv64`, `loongarch64`, `ppc64`, `ppc64le`,
+and `s390x`. The probe translates common compiler names such as `x86_64`,
+`aarch64`, `armv7`, and `powerpc64le` to their Slate equivalents. Configure
+the CPU revision and ABI in the compiler triple or flags. `versionContains`
+is a case-sensitive substring on the first reported compiler version line.
+The probe runs for public
 commands. Ninja's light regeneration check reuses the locked IDs and checks
 tool identity.
 

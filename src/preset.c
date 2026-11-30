@@ -381,31 +381,46 @@ const char *darwin_arch(const Toolchain *tools) {
   return same(tools->arch, "x64") ? "x86_64" : tools->arch;
 }
 
+static const char *triple_os(const char *components) {
+  static const struct {
+    const char *component;
+    const char *os;
+  } systems[] = {
+      {"windows", "windows"},      {"mingw", "windows"},
+      {"darwin", "macos"},         {"macos", "macos"},
+      {"macosx", "macos"},         {"ios", "ios"},
+      {"linux", "linux"},         {"android", "android"},
+      {"androideabi", "android"}, {"freebsd", "freebsd"},
+      {"netbsd", "netbsd"},       {"netbsdelf", "netbsd"},
+      {"openbsd", "openbsd"},     {"dragonfly", "dragonfly"},
+  };
+  const char *os = NULL;
+  for (const char *start = components; start;) {
+    const char *end = strchr(start, '-');
+    for (size_t i = 0; i < sizeof(systems) / sizeof(*systems); ++i) {
+      const char *name = systems[i].component;
+      if (!starts(start, name))
+        continue;
+      const char suffix = start[strlen(name)];
+      if (suffix && suffix != '-' && !isdigit((unsigned char)suffix))
+        continue;
+      // Android triples often report Linux followed by an Android environment.
+      if (same(systems[i].os, "android"))
+        return "android";
+      if (!os)
+        os = systems[i].os;
+      break;
+    }
+    start = end ? end + 1 : NULL;
+  }
+  return os;
+}
+
 static bool triple_matches(const Toolchain *tools, const char *triple) {
   const char *dash = strchr(triple, '-');
-  if (!dash)
-    return false;
-  const char *arch = slice(triple, (size_t)(dash - triple));
-  if (same(arch, "x86_64") || same(arch, "amd64"))
-    arch = "x64";
-  else if (same(arch, "aarch64"))
-    arch = "arm64";
-  else if (same(arch, "i386") || same(arch, "i486") || same(arch, "i586") ||
-           same(arch, "i686"))
-    arch = "x86";
-  if (!same(arch, tools->arch))
-    return false;
-  if (strstr(dash, "-android"))
-    return same(tools->os, "android");
-  if (strstr(dash, "-linux"))
-    return same(tools->os, "linux");
-  if (strstr(dash, "-windows") || strstr(dash, "-mingw"))
-    return same(tools->os, "windows");
-  if (strstr(dash, "-darwin") || strstr(dash, "-macos"))
-    return same(tools->os, "macos");
-  if (strstr(dash, "-ios"))
-    return same(tools->os, "ios");
-  return false;
+  return dash &&
+         same(canonical_arch(slice(triple, (size_t)(dash - triple))), tools->arch) &&
+         same(triple_os(dash + 1), tools->os);
 }
 
 static const char *probe_toolchain(const Project *p, const Toolchain *t,

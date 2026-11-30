@@ -348,6 +348,7 @@ void apply_env_modify(Strings *entries, const char *key, const char *value,
                       bool prepend, const char *fallback_existing);
 const char *host_os(void);
 const char *host_arch(void);
+const char *canonical_arch(const char *arch);
 const char *argument(const char *str);
 const char *command(const Strings *args);
 const char *ninja_path(const char *str);

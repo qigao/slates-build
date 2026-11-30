@@ -178,7 +178,7 @@
     ],
     "defines": {
       "SLATE_NAME": "\"slate\"",
-      "SLATE_VERSION": "\"0.1.19\""
+      "SLATE_VERSION": "\"0.1.20\""
     },
     "deps": [
       "salts_core",
