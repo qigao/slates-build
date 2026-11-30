@@ -8,6 +8,13 @@
         { "id": "llvm-mingw-x64", "vcpkgTriplet": "qigao-x64-windows-llvm-mingw" }
       ]
     },
+    "windows-arm64": {
+      "os": "windows", "arch": "arm64",
+      "toolchains": [
+        { "id": "msvc-arm64", "vcpkgTriplet": "arm64-windows" },
+        { "id": "llvm-mingw-arm64", "vcpkgTriplet": "qigao-arm64-windows-llvm-mingw" }
+      ]
+    },
     "linux-x64": {
       "os": "linux", "arch": "x64",
       "toolchains": [
@@ -35,12 +42,22 @@
     "msvc-win64": {
       "driver": "msvc", "cc": "cl.exe", "cxx": "cl.exe", "ar": "lib.exe", "ld": "link.exe"
     },
+    "msvc-arm64": {
+      "driver": "msvc", "cc": "cl.exe", "cxx": "cl.exe", "ar": "lib.exe", "ld": "link.exe"
+    },
     "llvm-mingw-x64": {
       "driver": "llvm-mingw",
       "cc": "${env:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang.exe",
       "cxx": "${env:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang++.exe",
       "ar": "${env:LLVM_MINGW_ROOT}/bin/llvm-ar.exe",
       "ld": "${env:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang++.exe"
+    },
+    "llvm-mingw-arm64": {
+      "driver": "llvm-mingw",
+      "cc": "${env:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang.exe",
+      "cxx": "${env:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang++.exe",
+      "ar": "${env:LLVM_MINGW_ROOT}/bin/llvm-ar.exe",
+      "ld": "${env:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang++.exe"
     },
     "gcc-linux": {
       "driver": "gcc", "cc": "gcc", "cxx": "g++", "ar": "gcc-ar", "ld": "g++"

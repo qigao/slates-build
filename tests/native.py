@@ -54,19 +54,21 @@ def run_at(
 
 def detect_host() -> tuple[str, str, str]:
     sysname = platform.system().lower()
-    if sysname == "darwin":
-        host_os = "macos"
-    elif sysname == "windows":
-        host_os = "windows"
-    elif sysname == "linux":
-        host_os = "linux"
-    else:
+    host_os = "macos" if sysname == "darwin" else sysname
+    if host_os not in {"windows", "macos", "linux", "android", "freebsd", "netbsd", "openbsd", "dragonfly"}:
         raise RuntimeError(f"Unsupported host OS: {sysname}")
-    mach = platform.machine().lower()
+    # A runner's Python may be emulated even when the build runs natively.
+    mach = (os.environ.get("RUNNER_ARCH") or platform.machine()).lower()
     if mach in ("amd64", "x86_64"):
         host_arch = "x64"
     elif mach in ("aarch64", "arm64"):
         host_arch = "arm64"
+    elif mach in ("i386", "i486", "i586", "i686"):
+        host_arch = "x86"
+    elif mach in ("armv6l", "armv7l", "armv8l"):
+        host_arch = "arm"
+    elif mach in ("powerpc64", "powerpc64le"):
+        host_arch = mach.replace("powerpc", "ppc", 1)
     else:
         host_arch = mach
     exe = ".exe" if host_os == "windows" else ""
@@ -163,6 +165,22 @@ def main() -> int:
                 },
             },
         }
+        cross_targets = []
+        if driver in {"clang", "llvm-mingw"}:
+            for name, os_name, arch, triple, matches in (
+                ("android-arm", "android", "arm", "armv7a-linux-androideabi24", True),
+                ("freebsd-ppc64le", "freebsd", "ppc64le", "powerpc64le-unknown-freebsd14.2", True),
+                ("netbsd-arm64", "netbsd", "arm64", "aarch64-unknown-netbsd10.0", True),
+                ("openbsd-riscv64", "openbsd", "riscv64", "riscv64-unknown-openbsd7.7", True),
+                ("dragonfly-x64", "dragonfly", "x64", "x86_64-unknown-dragonfly6.4", True),
+                ("wrong-arch", "linux", "ppc64", "powerpc64le-unknown-linux-gnu", False),
+                ("wrong-os", "linux", "arm", "armv7a-linux-androideabi24", False),
+            ):
+                if (os_name, arch) == (host_os, host_arch):
+                    continue
+                native_cfg["platforms"][name] = {"os": os_name, "arch": arch, "toolchains": [{"id": name}]}
+                native_cfg["toolchains"][name] = {**native_cfg["toolchains"]["native"], "triple": triple}
+                cross_targets.append((name, matches))
         write_json(work / "config" / "native.json", native_cfg)
         write_text(work / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
 
@@ -289,6 +307,12 @@ def main() -> int:
 
         # Doctor, Graph (DOT + JSON), Build, Run, Test, Install
         doc = run_at(work, [str(builder), "doctor", "--targets", "test_app"])
+        for name, matches in cross_targets:
+            run_at(
+                work,
+                [str(builder), "gen", "--platform", name, "--target", "math", "--build-dir", f"cross/{name}"],
+                expect_fail=None if matches else "reports target",
+            )
         assert "skipped missing" in doc.stdout and "fixture-triplet" in doc.stdout
 
         gjson = run_at(work, [str(builder), "graph", "--format", "json"])

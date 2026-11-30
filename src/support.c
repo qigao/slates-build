@@ -1378,14 +1378,76 @@ const char *host_os(void) {
   return "windows";
 #elif defined(__APPLE__)
   return "macos";
+#elif defined(__ANDROID__)
+  return "android";
 #elif defined(__linux__)
   return "linux";
+#elif defined(__FreeBSD__)
+  return "freebsd";
+#elif defined(__NetBSD__)
+  return "netbsd";
+#elif defined(__OpenBSD__)
+  return "openbsd";
+#elif defined(__DragonFly__)
+  return "dragonfly";
 #else
   fail("unsupported host OS");
 #endif
 }
+
+const char *canonical_arch(const char *arch) {
+  static const struct {
+    const char *alias;
+    const char *name;
+  } aliases[] = {
+      {"amd64", "x64"},       {"x86_64", "x64"},
+      {"i386", "x86"},        {"i486", "x86"},
+      {"i586", "x86"},        {"i686", "x86"},
+      {"aarch64", "arm64"},   {"aarch64_be", "arm64be"},
+      {"powerpc", "ppc"},     {"powerpcle", "ppcle"},
+      {"powerpc64", "ppc64"}, {"powerpc64le", "ppc64le"},
+      {"sparcv9", "sparc64"},
+  };
+  for (size_t i = 0; i < sizeof(aliases) / sizeof(*aliases); ++i)
+    if (same(arch, aliases[i].alias))
+      return aliases[i].name;
+
+  if (same(arch, "armeb") || same(arch, "thumbeb") ||
+      starts(arch, "armebv") || starts(arch, "thumbebv"))
+    return "armeb";
+  if (same(arch, "thumb") || starts(arch, "armv") || starts(arch, "thumbv")) {
+    const size_t length = strlen(arch);
+    const bool big_endian = same(arch + length - 2, "eb") ||
+                            same(arch + length - 2, "be") ||
+                            (length == 6 && starts(arch, "armv") && arch[5] == 'b');
+    return big_endian ? "armeb" : "arm";
+  }
+  return arch;
+}
+
 const char *host_arch(void) {
 #ifdef _WIN32
+  typedef BOOL(WINAPI *Wow64Process2)(HANDLE, USHORT *, USHORT *);
+  Wow64Process2 query = (Wow64Process2)(void (*)(void))GetProcAddress(
+      GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2");
+  if (query) {
+    USHORT process_machine, native_machine;
+    if (!query(GetCurrentProcess(), &process_machine, &native_machine))
+      failf("IsWow64Process2 failed ({})", GetLastError());
+    switch (native_machine) {
+    case IMAGE_FILE_MACHINE_AMD64:
+      return "x64";
+    case IMAGE_FILE_MACHINE_ARM64:
+      return "arm64";
+    case IMAGE_FILE_MACHINE_I386:
+      return "x86";
+    case IMAGE_FILE_MACHINE_ARMNT:
+      return "arm";
+    }
+    failf("unsupported Windows host machine ({})", native_machine);
+  }
+
+  // Older Windows releases predate IsWow64Process2.
   SYSTEM_INFO info;
   GetNativeSystemInfo(&info);
   switch (info.wProcessorArchitecture) {
@@ -1395,21 +1457,17 @@ const char *host_arch(void) {
     return "arm64";
   case PROCESSOR_ARCHITECTURE_INTEL:
     return "x86";
+  case PROCESSOR_ARCHITECTURE_ARM:
+    return "arm";
   }
+  failf("unsupported Windows host architecture ({})",
+        info.wProcessorArchitecture);
 #else
-  struct utsname info;
-  if (uname(&info))
+  static struct utsname info;
+  if (!info.machine[0] && uname(&info))
     fail("cannot detect host architecture");
-  if (same(info.machine, "x86_64") || same(info.machine, "amd64"))
-    return "x64";
-  if (same(info.machine, "aarch64") || same(info.machine, "arm64"))
-    return "arm64";
-  if (same(info.machine, "i686") || same(info.machine, "i386"))
-    return "x86";
-  if (same(info.machine, "riscv64"))
-    return "riscv64";
+  return canonical_arch(info.machine);
 #endif
-  fail("unsupported host architecture");
 }
 
 const char *argument(const char *str) {

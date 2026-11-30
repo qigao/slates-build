@@ -208,12 +208,14 @@ const char *symbol_format(const Module *m) {
       !*m->tools->artifacts.symbols_suffix ||
       same(opt(m, "debugInfo", "none"), "none"))
     return NULL;
-  const char *os = m->tools->os;
-  if (same(os, "macos") || same(os, "ios"))
+  switch (link_template(m)) {
+  case LINK_MACHO:
     return "macho";
-  if (same(os, "linux") || same(os, "android"))
+  case LINK_ELF:
     return "elf";
-  return NULL;
+  default:
+    return NULL;
+  }
 }
 
 const char *symbol_output(const Graph *g, const Module *m) {

@@ -376,36 +376,41 @@ bases.
 
 ### Add a cross target
 
-Add a platform and candidate to your project configuration. This fragment
-adds a Windows ARM64 target using an LLVM-MinGW installation that includes
-the ARM64 tools. The existing native platform supplies host tools. The
-bundled `NativeToolchains.json` already declares `LLVM_MINGW_ROOT`.
+The sample native platform fragment includes `windows-arm64` with MSVC and
+LLVM-MinGW candidates. On Windows on Arm, `slate host --rid` reports
+`windows-arm64` even when the x64 Slate binary runs under emulation. On a
+Windows x64 host, set `LLVM_MINGW_ROOT` to an installation with both x64 and
+ARM64 tools and build the sample library for ARM64.
+
+```sh
+slate doctor --root apps --platform windows-arm64 --compiler llvm-mingw
+slate build --root apps --platform windows-arm64 --compiler llvm-mingw --target stats
+```
+
+For another target, add a platform and candidate to the project manifest.
+The compiler and SDK must support the requested OS, architecture, and ABI.
+This fragment adds a FreeBSD ARM64 target. The existing native platform
+supplies host tools.
 
 ```json
 {
   "platforms": {
-    "windows-arm64": { "os": "windows", "arch": "arm64", "toolchains": [{ "id": "mingw-arm64" }] }
+    "freebsd-arm64": { "os": "freebsd", "arch": "arm64", "toolchains": [{ "id": "freebsd-clang" }] }
   },
   "toolchains": {
-    "mingw-arm64": {
-      "driver": "llvm-mingw", "hostOs": "windows", "triple": "aarch64-w64-mingw32",
-      "cc": "${env:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang.exe",
-      "cxx": "${env:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang++.exe",
-      "ar": "${env:LLVM_MINGW_ROOT}/bin/llvm-ar.exe",
-      "ld": "${env:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang++.exe"
+    "freebsd-clang": {
+      "driver": "clang", "triple": "aarch64-unknown-freebsd14",
+      "cc": "clang", "cxx": "clang++", "ar": "llvm-ar", "ld": "clang++",
+      "sysroot": "${envPath:FREEBSD_SYSROOT}"
     }
-  }
+  },
+  "env": ["FREEBSD_SYSROOT"]
 }
 ```
 
-Include the fragment from `apps/slate.json` alongside the native platforms.
-From a Windows x64 host, generate and build the repository's `stats` target
-for ARM64.
-
-```sh
-slate doctor --root apps --platform windows-arm64 --target stats
-slate build --root apps --platform windows-arm64 --target stats --build-dir out/stats-arm64
-```
+The resolver also recognizes NetBSD, OpenBSD, and DragonFly BSD targets.
+These targets use a caller-supplied toolchain and SDK. The prebuilt Slate CLI
+archives cover the platforms listed in the [README](../README.md#bootstrap).
 
 The resolver validates candidate tools before choosing one. A
 `versionContains` constraint filters the compiler banner by substring.

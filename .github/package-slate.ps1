@@ -3,6 +3,10 @@ param([Parameter(Mandatory)][string]$Platform)
 $ErrorActionPreference = 'Stop'
 $suffix = if ($IsWindows) { '.exe' } else { '' }
 $slateBin = (Resolve-Path "./out/ci-install/bin/slate$suffix").Path
+$rid = & $slateBin host --rid
+if ($LASTEXITCODE -ne 0 -or $rid -ne $Platform) {
+    throw "Cannot qualify $Platform package on host '$rid'."
+}
 $version = & $slateBin --version
 if ($LASTEXITCODE -ne 0 -or $version -notmatch '^slate (\d+\.\d+\.\d+)$') {
     throw "Invalid Slate version: $version"
