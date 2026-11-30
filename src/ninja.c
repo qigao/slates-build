@@ -702,18 +702,33 @@ static void task_edges(NinjaEdges *edges, const Graph *g) {
       unique(&inputs, tool->artifact);
       add_items(&args, &task->args);
     } else if (task->program) {
+      if (task->env_ops.count) {
+        const char *self = executable_path();
+        push(&args, self);
+        push(&args, "env");
+        add_items(&args, &task->env_ops);
+        push(&args, "--");
+        unique(&inputs, self);
+      }
       push(&args, task->program);
       unique(&inputs, task->program);
       add_items(&args, &task->args);
     } else {
       const char *self = executable_path();
       push(&args, self);
-      const bool copy_task = same(task->engine, "copy");
-      push(&args, copy_task ? "_copy" : "_render");
-      push(&args, copy_task ? task->inputs.items[0] : task->template);
-      push(&args, task->outputs.items[0]);
-      if (task->data)
-        push(&args, task->data);
+      if (same(task->engine, "copy_if_different")) {
+        push(&args, "fs");
+        push(&args, "copy-if-different");
+        push(&args, task->inputs.items[0]);
+        push(&args, task->outputs.items[0]);
+      } else {
+        const bool copy_task = same(task->engine, "copy");
+        push(&args, copy_task ? "_copy" : "_render");
+        push(&args, copy_task ? task->inputs.items[0] : task->template);
+        push(&args, task->outputs.items[0]);
+        if (task->data)
+          push(&args, task->data);
+      }
       unique(&inputs, self);
     }
     for (size_t j = 0; j < task->outputs.count; ++j)

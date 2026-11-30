@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.27)
-project(slate VERSION 0.1.16 LANGUAGES C)
+project(slate VERSION 0.1.17 LANGUAGES C)
 
 foreach(sdk_version IN ITEMS SALTS_BASE_VERSION SALTS_UTILS_VERSION CMETA_VERSION)
 	if(NOT "$ENV{${sdk_version}}" MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
@@ -58,6 +58,7 @@ configure_file(src/template_paths.h.in generated/template_paths.h @ONLY)
 add_executable("${PROJECT_NAME}"
 	src/main.c
 	src/support.c
+	src/cmds.c
 	src/preset.c
 	src/module.c
 	src/graph.c

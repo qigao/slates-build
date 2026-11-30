@@ -176,7 +176,8 @@ static void add_tasks(Graph *g, Module *m, const Json *value) {
       failf("{}/{}: requires exactly one of builtin, tool or program", m->name,
             task->name);
     const bool mustache = same(task->engine, "mustache");
-    const bool copy_task = same(task->engine, "copy");
+    const bool copy_task =
+        same(task->engine, "copy") || same(task->engine, "copy_if_different");
     if (task->engine && !mustache && !copy_task)
       failf("{}/{}: unsupported builtin '{}'", m->name, task->name,
             task->engine);

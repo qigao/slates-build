@@ -56,6 +56,7 @@ typedef struct {
   bool tests;
   bool list_tests;
   bool graph_json;
+  bool clean_all;
 } Request;
 
 typedef struct {
@@ -163,6 +164,7 @@ struct Task {
   const char *tool;
   const char *program;
   const Json *input_paths;
+  Strings env_ops;
   Strings args;
   Strings inputs;
   Strings outputs;
@@ -280,6 +282,7 @@ const char *cwd(void);
 void utf8_arguments(int *count, char ***args);
 const char *native_tool_text(const char *value);
 const char *environment_variable(const char *name);
+void list_environment(Strings *entries);
 #ifdef _WIN32
 void initialize_vsdevcmd(const char *root, const char *script,
                          const char *arch);
@@ -292,9 +295,13 @@ const char *filename(const char *path);
 bool is_file(const char *path);
 bool is_dir(const char *path);
 bool is_link(const char *path);
+bool path_exists(const char *path);
 bool inside(const char *directory, const char *file);
 void list_dir(const char *directory, Strings *entries);
+void list_dir_all(const char *directory, Strings *entries);
 const char *find_program(const char *root, const char *name);
+const char *find_program_in_path(const char *root, const char *name,
+                                 const char *search_path);
 const char *probe_program(const char *program, const char *const *args,
                           const char *directory, bool allow_nonzero,
                           const char **reported);
@@ -306,10 +313,36 @@ const char *read_file(const char *path, size_t *length);
 void mkdirs(const char *path);
 void write_file(const char *path, const char *data, size_t length);
 int remove_file(const char *path);
+int remove_dir_empty(const char *path);
+void remove_tree(const char *path);
+void rename_path(const char *source, const char *destination);
+void touch_file(const char *path);
+void chmod_file(const char *path, int mode);
+void create_symlink(const char *target, const char *link_path);
 void write_json(const char *path, const Json *json);
 void copy_file(const char *source, const char *destination);
+void copy_if_different(const char *source, const char *destination);
+void copy_dir(const char *source, const char *destination);
 void copy_install_file(const char *source, const char *destination);
 uint64_t path_stamp(const char *path);
+typedef struct {
+  const char *program;
+  const char *cwd;
+  Strings args;
+  Strings env_ops;
+  Strings merged_env;
+} ResolvedTool;
+int run_env_command(int count, char **args);
+int run_fs_command(int count, char **args);
+int run_exec_command(int count, char **args);
+int run_which_command(int count, char **args);
+int run_host_command(int count, char **args);
+void resolve_host_tool(Project *project, const Module *owner, const char *name,
+                       ResolvedTool *out, bool collect_env_ops);
+bool env_key_equal(const char *a, const char *b, size_t length);
+void apply_env_entry(Strings *entries, const char *entry);
+void apply_env_modify(Strings *entries, const char *key, const char *value,
+                      bool prepend, const char *fallback_existing);
 const char *host_os(void);
 const char *host_arch(void);
 const char *argument(const char *str);
@@ -317,7 +350,9 @@ const char *command(const Strings *args);
 const char *ninja_path(const char *str);
 const char *ninja_value(const char *str);
 
+Project load_project_manifest(const Request *request);
 Project load_project(const Request *request);
+const char *project_text(Project *project, const char *text, const char *where);
 const char *find_project_root(const Request *request);
 const char *compiler_target(const Toolchain *tools);
 const char *darwin_arch(const Toolchain *tools);

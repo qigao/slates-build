@@ -551,7 +551,26 @@ static Toolchain select_toolchain(Project *p, const char *platform_id,
         contents(&rejected));
 }
 
-Project load_project(const Request *request) {
+const char *project_text(Project *p, const char *text, const char *where) {
+  const char *problem = NULL;
+  const char *expanded = expand_env(p, text, where, &problem, false);
+  if (!expanded)
+    fail(problem);
+  Text out = {0};
+  for (const char *s = expanded; *s;) {
+    if (starts(s, "$root") &&
+        !(isalnum((unsigned char)s[5]) || s[5] == '_')) {
+      append(&out, p->root);
+      s += 5;
+      continue;
+    }
+    append_n(&out, s, 1);
+    ++s;
+  }
+  return contents(&out);
+}
+
+Project load_project_manifest(const Request *request) {
   Project p = {.request = request,
                .root = find_project_root(request),
                .verbose = same(request->command, "doctor")};
@@ -565,6 +584,12 @@ Project load_project(const Request *request) {
     fail("project version must be a nonempty version identifier");
   p.dot_env = path(p.root, ".env");
   load_environment(&p);
+  return p;
+}
+
+Project load_project(const Request *request) {
+  Project p = load_project_manifest(request);
+  Strings stack = {0};
   p.name = request->preset
                ? request->preset
                : optional_string(member(p.manifest, "defaultPreset"),

@@ -81,31 +81,32 @@ static void visit_task(Graph *g, Task *task, Strings *stack) {
   push(stack, node);
   Project *p = g->project;
   read_task_inputs(p, task, &task->inputs);
-  if (same(task->engine, "copy") && task->inputs.count != 1)
-    failf("{}: copy requires exactly one input", node);
-  const char *program_root = task->owner->directory;
-  if (task->tool && !find_module(g, task->tool)) {
-    const Json *declared = member(member(p->manifest, "tools"), task->tool);
-    if (declared) {
-      const char *where = format_string("tools.{}", task->tool);
-      check_fields(declared, where, " program args ");
-      task->program = string(member(declared, "program"), where);
-      task->tool = NULL;
-      program_root = p->root;
-      Strings args = {0};
-      read_strings(&args, member(declared, "args"), where);
-      for (size_t i = 0; i < task->args.count; ++i)
-        push(&args, task->args.items[i]);
-      task->args = args;
-    }
+  if ((same(task->engine, "copy") || same(task->engine, "copy_if_different")) &&
+      task->inputs.count != 1)
+    failf("{}: {} requires exactly one input", node, task->engine);
+  bool resolved_declared_tool = false;
+  if (task->tool && !find_module(g, task->tool) &&
+      member(member(p->manifest, "tools"), task->tool)) {
+    ResolvedTool resolved;
+    resolve_host_tool(p, task->owner, task->tool, &resolved, true);
+    task->program = resolved.program;
+    task->tool = NULL;
+    task->env_ops = resolved.env_ops;
+    Strings args = resolved.args;
+    for (size_t i = 0; i < task->args.count; ++i)
+      push(&args, module_text(p, task->owner, task->args.items[i]));
+    task->args = args;
+    resolved_declared_tool = true;
   }
-  for (size_t i = 0; i < task->args.count; ++i)
-    task->args.items[i] = module_text(p, task->owner, task->args.items[i]);
-  if (task->program) {
-    const char *program = module_text(p, task->owner, task->program);
-    task->program = find_program(program_root, program);
-    if (!task->program)
-      failf("{}: host program not found: {}", node, program);
+  if (!resolved_declared_tool) {
+    for (size_t i = 0; i < task->args.count; ++i)
+      task->args.items[i] = module_text(p, task->owner, task->args.items[i]);
+    if (task->program) {
+      const char *program = module_text(p, task->owner, task->program);
+      task->program = find_program(task->owner->directory, program);
+      if (!task->program)
+        failf("{}: host program not found: {}", node, program);
+    }
   }
   if (task->tool) {
     Module *tool = dependency(g, task->owner, task->tool);
@@ -164,7 +165,8 @@ static const char *test_artifact(Graph *g, Module *m, const char *value) {
 
 static void resolve_test(Graph *g, Module *m) {
   Project *p = g->project;
-  const char *program_root = m->directory;
+  Strings tool_env = {0};
+  bool resolved_declared_tool = false;
   if (m->test_tool) {
     Module *tool = find_module(g, m->test_tool);
     if (tool) {
@@ -174,38 +176,49 @@ static void resolve_test(Graph *g, Module *m) {
       m->test_program = test_artifact(
           g, m, format_string("{}{}{}", "${artifact:", m->test_tool, "}"));
     } else {
-      const Json *declared = member(member(p->manifest, "tools"), m->test_tool);
-      if (!declared)
+      if (!member(member(p->manifest, "tools"), m->test_tool))
         failf("{}: unknown test tool {}", m->name, m->test_tool);
-      const char *where = format_string("tools.{}", m->test_tool);
-      check_fields(declared, where, " program args ");
-      m->test_program = string(member(declared, "program"), where);
-      program_root = p->root;
-      Strings args = {0};
-      read_strings(&args, member(declared, "args"), where);
-      for (size_t i = 0; i < m->test_args.count; ++i)
-        push(&args, m->test_args.items[i]);
+      ResolvedTool resolved;
+      resolve_host_tool(p, m, m->test_tool, &resolved, false);
+      m->test_program = resolved.program;
+      tool_env = resolved.merged_env;
+      Strings args = resolved.args;
+      for (size_t i = 0; i < m->test_args.count; ++i) {
+        const char *artifact = test_artifact(g, m, m->test_args.items[i]);
+        push(&args, artifact ? artifact
+                             : module_text(p, m, m->test_args.items[i]));
+      }
       m->test_args = args;
+      resolved_declared_tool = true;
     }
   }
-  if (m->test_program) {
-    const char *artifact = test_artifact(g, m, m->test_program);
-    if (artifact)
-      m->test_program = artifact;
-    else if (!(m->test_tool && find_module(g, m->test_tool))) {
-      const char *program = module_text(p, m, m->test_program);
-      m->test_program = find_program(program_root, program);
-      if (!m->test_program)
-        failf("{}: test program not found: {}", m->name, program);
+  if (!resolved_declared_tool) {
+    if (m->test_program) {
+      const char *artifact = test_artifact(g, m, m->test_program);
+      if (artifact)
+        m->test_program = artifact;
+      else if (!(m->test_tool && find_module(g, m->test_tool))) {
+        const char *program = module_text(p, m, m->test_program);
+        m->test_program = find_program(m->directory, program);
+        if (!m->test_program)
+          failf("{}: test program not found: {}", m->name, program);
+      }
+    }
+    for (size_t i = 0; i < m->test_args.count; ++i) {
+      const char *artifact = test_artifact(g, m, m->test_args.items[i]);
+      m->test_args.items[i] =
+          artifact ? artifact : module_text(p, m, m->test_args.items[i]);
     }
   }
-  for (size_t i = 0; i < m->test_args.count; ++i) {
-    const char *artifact = test_artifact(g, m, m->test_args.items[i]);
-    m->test_args.items[i] = artifact ? artifact
-                                    : module_text(p, m, m->test_args.items[i]);
+  if (tool_env.count) {
+    for (size_t i = 0; i < m->test_environment.count; ++i)
+      apply_env_entry(&tool_env, module_text(p, m, m->test_environment.items[i]));
+    m->test_environment = tool_env;
+  } else {
+    for (size_t i = 0; i < m->test_environment.count; ++i)
+      m->test_environment.items[i] =
+          module_text(p, m, m->test_environment.items[i]);
   }
-  for (size_t i = 0; i < m->test_environment.count; ++i)
-    m->test_environment.items[i] = module_text(p, m, m->test_environment.items[i]);
 }
 
 static void visit_module(Graph *g, Module *m, Strings *stack) {

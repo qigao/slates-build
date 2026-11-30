@@ -1,0 +1,56 @@
+{
+  "include": [
+    "apps/presets/NativeToolchains.json",
+    "apps/presets/DefaultPreset.json"
+  ],
+  "version": "0.1.17",
+  "env": [
+    "SALTS_BASE_ROOT",
+    "SALTS_UTILS_ROOT",
+    "CMETA_ROOT",
+    "VSDEVCMD_BAT"
+  ],
+  "defaultPreset": "release",
+  "modules": [
+    "third_party",
+    "src"
+  ],
+  "tools": {
+    "git": {
+      "program": "git",
+      "description": "Run Git in the slates-build repository"
+    },
+    "cmake": {
+      "program": "cmake",
+      "description": "Run CMake"
+    },
+    "ctest": {
+      "program": "ctest",
+      "description": "Run CTest"
+    }
+  },
+  "presets": {
+    "debug-mingw": {
+      "inherits": "debug",
+      "targetPlatform": "windows-x64",
+      "toolchain": "llvm-mingw-x64"
+    },
+    "release-mingw": {
+      "inherits": "release",
+      "targetPlatform": "windows-x64",
+      "toolchain": "llvm-mingw-x64"
+    },
+    "debug-msvc": {
+      "inherits": "debug",
+      "targetPlatform": "windows-x64",
+      "toolchain": "msvc-win64",
+      "vsDevCmd": "${envPath:VSDEVCMD_BAT}"
+    },
+    "release-msvc": {
+      "inherits": "release",
+      "targetPlatform": "windows-x64",
+      "toolchain": "msvc-win64",
+      "vsDevCmd": "${envPath:VSDEVCMD_BAT}"
+    }
+  }
+}

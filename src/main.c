@@ -118,7 +118,8 @@ static Request arguments(int count, char **args) {
   char *test_filter = NULL, *test_label = NULL, *test_accept_exit = NULL;
   char **targets = take((size_t)count * sizeof(*targets));
   uint32_t target_count = 0;
-  CmdArgerBool tests = cmd_arger_false, list_tests = cmd_arger_false;
+  CmdArgerBool tests = cmd_arger_false, list_tests = cmd_arger_false,
+               clean_all = cmd_arger_false;
   CmdArgerDesc options[] = {
       cmd_arger_desc_string(&root, "root", "Project directory"),
       cmd_arger_desc_string(&preset, "preset", "Preset name"),
@@ -131,6 +132,8 @@ static Request arguments(int count, char **args) {
                                  "targets", "Select one or more target names"),
       cmd_arger_desc_flag(&tests, "tests", "Include test targets"),
       cmd_arger_desc_flag(&list_tests, "list", "List matching tests (test)"),
+      cmd_arger_desc_flag(&clean_all, "all",
+                          "Remove the entire build directory (clean)"),
       cmd_arger_desc_string(&test_filter, "filter",
                             "Test name substring (test)"),
       cmd_arger_desc_string(&test_label, "label", "Exact test label (test)"),
@@ -158,12 +161,18 @@ static Request arguments(int count, char **args) {
       {.name = "run", .info = "Build and run an executable target"},
       {.name = "test", .info = "Build and run declared tests"},
       {.name = "install", .info = "Build and install selected components"},
+      {.name = "clean", .info = "Clean build outputs for the selected preset"},
       {.name = "tool",
        .info = "Run a Ninja subtool",
        .required_args = &tool_name,
        .required_args_count = 1},
       {.name = "doctor", .info = "Check the project and toolchain"},
       {.name = "graph", .info = "Print the dependency graph"},
+      {.name = "exec", .info = "Run a host tool declared in slate.json"},
+      {.name = "env", .info = "Run a command with modified environment"},
+      {.name = "fs", .info = "Run portable filesystem operations"},
+      {.name = "which", .info = "Locate executable(s) on PATH"},
+      {.name = "host", .info = "Print host platform metadata"},
       {.name = "_env", .info = "Refresh Ninja's environment stamp"},
   };
   const uint32_t option_count = sizeof(options) / sizeof(*options);
@@ -198,6 +207,9 @@ static Request arguments(int count, char **args) {
   const bool test = same(commands[selected].name, "test");
   if (!test && (list_tests || test_filter || test_label || test_accept_exit))
     fail("--list, --filter, --label and --accept-exit require test");
+  const bool clean = same(commands[selected].name, "clean");
+  if (clean_all && !clean)
+    fail("--all requires clean");
   Request req = {.command = commands[selected].name,
                  .root = root,
                  .preset = preset,
@@ -208,6 +220,7 @@ static Request arguments(int count, char **args) {
                  .explain = explain,
                  .tests = test || tests != 0,
                  .list_tests = list_tests != 0,
+                 .clean_all = clean_all != 0,
                  .test_filter = test_filter,
                  .test_label = test_label,
                  .locked_target = locked_target,
@@ -240,6 +253,8 @@ static Request arguments(int count, char **args) {
     fail("run requires exactly one --target NAME");
   if (ninja_tool && (req.targets.count || req.tests))
     fail("tool takes Ninja targets and options after --");
+  if (clean && (req.targets.count || req.tests))
+    fail("clean does not accept --target, --targets, or --tests");
   return req;
 }
 
@@ -320,6 +335,38 @@ static int run_ninja_tool(const Request *request, char **tool_args) {
     push(&args, *tool_args);
   push(&args, NULL);
   return run_child("Ninja", find_ninja(root), args.items, directory);
+}
+
+static int run_clean(const Request *request) {
+  const char *root;
+  const char *directory;
+  if (request->build_dir) {
+    root = find_project_root(request);
+    if (!root)
+      root = cwd();
+    directory = path(root, request->build_dir);
+  } else {
+    Project project = load_project(request);
+    root = project.root;
+    directory = project.build_dir;
+  }
+  if (same(directory, root))
+    fail("clean: refusing to clean the project root");
+  if (request->clean_all) {
+    if (!path_exists(directory)) {
+      print_line("nothing to clean ({})", directory);
+      return EXIT_SUCCESS;
+    }
+    remove_tree(directory);
+    print_line("removed {}", directory);
+    return EXIT_SUCCESS;
+  }
+  if (!is_file(path(directory, "build.ninja"))) {
+    print_line("nothing to clean ({})", directory);
+    return EXIT_SUCCESS;
+  }
+  const char *const args[] = {"-t", "clean", NULL};
+  return run_child("Ninja", find_ninja(root), args, directory);
 }
 
 static int install_project(const Project *project, const char *ninja) {
@@ -416,6 +463,24 @@ int main(int argc, char **argv) {
     render(argv[2], argv[3], argc == 5 ? argv[4] : NULL);
     return 0;
   }
+  if (same(action, "env")) {
+#ifndef _WIN32
+    watch_sigterm();
+#endif
+    return run_env_command(argc - 2, argv + 2);
+  }
+  if (same(action, "exec")) {
+#ifndef _WIN32
+    watch_sigterm();
+#endif
+    return run_exec_command(argc - 2, argv + 2);
+  }
+  if (same(action, "fs"))
+    return run_fs_command(argc - 2, argv + 2);
+  if (same(action, "which"))
+    return run_which_command(argc - 2, argv + 2);
+  if (same(action, "host"))
+    return run_host_command(argc - 2, argv + 2);
   int option_count = argc;
   if (same(action, "tool") || same(action, "run") || same(action, "test")) {
     for (int i = 2; i < argc; ++i)
@@ -430,6 +495,8 @@ int main(int argc, char **argv) {
     req.test_args = (const char *const *)extra_args;
   if (req.ninja_tool)
     return run_ninja_tool(&req, extra_args);
+  if (same(req.command, "clean"))
+    return run_clean(&req);
   action = req.command;
 #ifndef _WIN32
   if (same(action, "build") || same(action, "test") || same(action, "run"))
