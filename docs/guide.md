@@ -542,6 +542,10 @@ without a provider. [Package provider grammar](grammar.md#package-providers).
   (or list them with `slate exec --list`). `slate exec` loads only
   `slate.json`, its includes, and `.env` without loading modules or probing a
   compiler toolchain.
+- Run a `steps` workflow with `slate exec NAME`. Slate runs the steps in
+  order and stops at the first failure. Forwarded arguments after `--` are
+  available for single-command tools. Use declared environment keys to pass
+  inputs to a workflow. [Host-tool examples](examples.md#prepare-a-pinned-archive)
 - Standalone `slate env`, `slate fs`, `slate which`, `slate host`, and
   `slate clean [--all]` commands provide portable environment, filesystem
   (`mkdir`, `copy`, `copy-if-different`, `copy-dir`, `rm`, `mv`, `touch`,
