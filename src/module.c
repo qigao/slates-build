@@ -264,13 +264,9 @@ static void apply_module_fields(Graph *g, Module *m, const Json *value,
   const Json *install = member(value, "install");
   if (install) {
     const char *where = format_string("{}.install", origin);
-    check_fields(install, where, " headers assets exportTarget version ");
-    const Json *export_target = member(install, "exportTarget");
-    if (export_target) {
-      if (json_type(export_target) != JSON_BOOL)
-        failf("{}: exportTarget must be a boolean", where);
-      m->export_target = json_bool(export_target);
-    }
+    check_fields(install, where, " headers assets version ");
+    m->export_target = m->kind != MODULE_EXECUTABLE &&
+                       !same(json_get_string(m->data, "kind"), "cmeta_plugin");
     const char *version = optional_string(member(install, "version"), where);
     if (version) {
       if (!identifier(version))
@@ -504,12 +500,8 @@ static void add_module(Graph *g, Settings *declared, const char *file,
       (!m->package && same(type, "external")))
     failf("{}: external requires a package; package requires external or prebuilt",
           m->name);
-  if (m->export_target) {
-    if (m->kind == MODULE_EXECUTABLE || same(type, "cmeta_plugin"))
-      failf("{}: only linkable libraries can export an SDK target", m->name);
-    if (same(name, ".") || same(name, ".."))
-      failf("{}: invalid SDK export name '{}'", m->name, name);
-  }
+  if (m->export_target && (same(name, ".") || same(name, "..")))
+    failf("{}: invalid SDK export name '{}'", m->name, name);
   size_t used = 0;
   for (size_t i = 0; i < m->sources.count; ++i)
     if (!contains(&exclusions, m->sources.items[i]))
