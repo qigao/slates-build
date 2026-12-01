@@ -126,9 +126,9 @@ no run arguments.
 
 ## Read output and refresh the tree
 
-VS Code streams build and test output to **Output → Slate Build**, executable
-output to **Output → Slate Run**, and compiler locations to **Problems**.
-Use **Slate: Show Output** for graph-loading diagnostics.
+VS Code shows each command and streams its output to **Output → Slate**.
+Use **Slate: Show Output** to open the same channel for graph-loading
+diagnostics. Compiler locations appear in **Problems**.
 
 OpenIDEA uses the **Run** panel when a launch configuration is available and
 a named terminal otherwise. Its toolbar can also act on the current
