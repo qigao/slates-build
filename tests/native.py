@@ -239,10 +239,12 @@ def main() -> int:
                 ],
                 "public": {"includeDirs": ["include"]},
                 "private": {"includeDirs": ["$builddir/gen"]},
-                "install": {
-                    "exportTarget": True,
-                    "headers": [{"from": "include", "to": "include"}],
-                },
+                "variants": [
+                    {
+                        "when": {"config": "debug"},
+                        "install": {"headers": [{"from": "include", "to": "include"}]},
+                    },
+                ],
             },
         )
 
@@ -272,7 +274,6 @@ def main() -> int:
                 "public": {"includeDirs": ["include"]},
                 "private": {"deps": ["math"], "defines": {"FIXTURE_SHARED_BUILD": None}},
                 "install": {
-                    "exportTarget": True,
                     "headers": [{"from": "include", "to": "include"}],
                 },
             },
@@ -341,21 +342,21 @@ def main() -> int:
         stage = work / "stage-sdk"
         run_at(
             work,
-            [str(builder), "install", "--target", "shared", "--prefix", norm(stage)],
+            [str(builder), "install", "--targets", "shared", "math", "--prefix", norm(stage)],
         )
         pkg_json = stage / "share" / "slate" / "shared" / "pkg.json"
         pkg_pc = stage / "lib" / "pkgconfig" / "shared.pc"
         assert pkg_json.is_file(), f"Missing {pkg_json}"
         assert pkg_pc.is_file(), f"Missing {pkg_pc}"
+        assert (stage / "share" / "slate" / "math" / "pkg.json").is_file()
         pkg_data = json.loads(pkg_json.read_text(encoding="utf-8"))
         assert pkg_data["version"] == "1.2.3"
 
-        # Verify cmakeTarget is rejected (removed in v0.1.18)
-        bad_cmake_root = work / "bad-cmake-target"
-        write_json(bad_cmake_root / "config" / "native.json", native_cfg)
-        write_text(bad_cmake_root / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
+        install_fixture = work / "install-validation"
+        write_json(install_fixture / "config" / "native.json", native_cfg)
+        write_text(install_fixture / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
         write_json(
-            bad_cmake_root / "slate.json",
+            install_fixture / "slate.json",
             {
                 "include": ["config/native.json"],
                 "defaultPreset": "debug",
@@ -363,20 +364,22 @@ def main() -> int:
                 "presets": {"debug": {"config": "debug", "cStd": "c11"}},
             },
         )
-        write_text(bad_cmake_root / "lib" / "a.c", "int f(void) { return 1; }\n")
-        write_json(
-            bad_cmake_root / "lib" / "module.json",
-            {
-                "name": "a",
-                "kind": "static",
-                "sources": {"files": ["a.c"]},
-                "install": {"exportTarget": True, "cmakeTarget": "Pkg::A"},
-            },
-        )
+        write_text(install_fixture / "lib" / "a.c", "int f(void) { return 1; }\n")
+        install_module = install_fixture / "lib" / "module.json"
+        library = {"name": "a", "kind": "static", "sources": {"files": ["a.c"]}}
+        for field, value in (("cmakeTarget", "Pkg::A"), ("exportTarget", True)):
+            write_json(install_module, {**library, "install": {field: value}})
+            run_at(
+                install_fixture,
+                [str(builder), "gen"],
+                expect_fail=f"unsupported field '{field}'",
+            )
+        write_json(install_module, {**library, "public": {"includeDirs": ["include"]}, "install": {}})
+        run_at(install_fixture, [str(builder), "build"])
         run_at(
-            bad_cmake_root,
-            [str(builder), "gen"],
-            expect_fail="unsupported field 'cmakeTarget'",
+            install_fixture,
+            [str(builder), "install", "--components", "dev"],
+            expect_fail="SDK export has no install mapping",
         )
 
         # Consume exported SDK via provider: "salts"
@@ -454,16 +457,14 @@ def main() -> int:
             consumer / "app" / "adapter.c",
             '#include "shared_api.h"\nint adapter_value(void) { return shared_value(); }\n',
         )
-        write_json(
-            app_manifest,
-            {
-                "name": "adapter",
-                "kind": "static",
-                "sources": {"files": ["adapter.c"]},
-                "public": {"deps": [pkg_data["name"]]},
-                "install": {"exportTarget": True},
-            },
-        )
+        adapter = {
+            "name": "adapter",
+            "kind": "static",
+            "sources": {"files": ["adapter.c"]},
+            "public": {"deps": [pkg_data["name"]]},
+            "install": {},
+        }
+        write_json(app_manifest, adapter)
         reexport = consumer / "reexported SDK"
         run_at(
             consumer,
@@ -471,8 +472,19 @@ def main() -> int:
             env=env,
         )
         reexport_pkg = reexport / "share" / "slate" / "adapter" / "pkg.json"
+        assert reexport_pkg.is_file()
+        adapter["install"] = {"version": "2.0.0"}
+        write_json(app_manifest, adapter)
+        run_at(
+            consumer,
+            [str(builder), "install", "--target", "adapter", "--prefix", norm(reexport)],
+            env=env,
+        )
+        assert json.loads(reexport_pkg.read_text(encoding="utf-8"))["version"] == "2.0.0"
         write_json(sdk_fragment, {"libraries": [norm(reexport_pkg)]})
         consumer_app["private"]["deps"] = ["adapter"]
+        consumer_app["testOnly"] = False
+        consumer_app["install"] = {"assets": [{"from": "main.c", "to": "share/fixture"}]}
         write_json(app_manifest, {"name": "consumer_app", **consumer_app})
         write_text(
             consumer / "app" / "main.c",
@@ -480,6 +492,14 @@ def main() -> int:
             'int main(void) { return adapter_value() == 34 ? 0 : 1; }\n',
         )
         run_at(consumer, test_sdk, env=env)
+        app_stage = consumer / "installed app"
+        run_at(
+            consumer,
+            [str(builder), "install", "--target", "consumer_app", "--prefix", norm(app_stage)],
+            env=env,
+        )
+        assert (app_stage / "share" / "fixture" / "main.c").is_file()
+        assert not (app_stage / "share" / "slate" / "consumer_app").exists()
 
         # ---- 2. Relocated install tree template verification ----
         if ns.install_tree:

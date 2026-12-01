@@ -401,9 +401,10 @@ unsigned parse_install_components(const char *names);
 const char *install_prefix(const Project *project, const char *override);
 void add_install_mapping(Module *module, InstallComponent component,
                          const char *from, const char *to, const char *where);
-void write_install_plan(const Graph *graph, Strings *inputs, Strings *metadata,
-                        const BuildTemplate *sdk_json,
+void write_install_plan(const Graph *graph, Strings *inputs, Strings *metadata);
+void render_install_sdk(const Graph *graph, const BuildTemplate *sdk_json,
                         const BuildTemplate *sdk_pc);
+void write_sdk_files(const Graph *graph);
 const char *artifact_install_dir(const Graph *graph, const char *artifact);
 void run_install(const char *plan, const char *prefix, unsigned components);
 

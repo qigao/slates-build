@@ -70,7 +70,6 @@ generate package metadata and copy the public headers and companion manifest.
 
 ```json
 "install": {
-  "exportTarget": true,
   "version": "1.0.0",
   "headers": [{ "from": "include", "to": "include" }],
   "assets": [{ "from": "sdk/module.json", "to": "share/slate/stats" }]

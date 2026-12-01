@@ -108,10 +108,11 @@ the prefix itself. See the [installation grammar](grammar.md#installation-mappin
 
 ### Export and consume an SDK
 
-Set `"exportTarget": true` in a library's `install` record and give any
-exported include directory a header mapping. Set `"version": "1.2.3"`
-to publish the version in both metadata formats. Install the development
-component and the runtime component if the SDK includes shared libraries.
+Declare `install` on the library and give any exported include directory a
+header mapping. Use `"install": {}` when there are no custom mappings.
+Set `"version": "1.2.3"` to publish the version in both metadata formats.
+Install the development component and the runtime component if the SDK
+includes shared libraries.
 
 List the installed package in the consuming project's `slate.json` and
 use the package's `name` in `deps`.

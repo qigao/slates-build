@@ -174,10 +174,11 @@ static Request arguments(int count, char **args) {
       {.name = "which", .info = "Locate executable(s) on PATH"},
       {.name = "host", .info = "Print host platform metadata"},
       {.name = "_env", .info = "Refresh Ninja's environment stamp"},
+      {.name = "_sdk", .info = "Generate development SDK metadata"},
   };
   const uint32_t option_count = sizeof(options) / sizeof(*options);
   const uint32_t command_count = sizeof(commands) / sizeof(*commands);
-  const uint32_t public_commands = command_count - 1;
+  const uint32_t public_commands = command_count - 2;
   if (count < 2 || same(args[1], "--help") || same(args[1], "help")) {
     usage(NULL, commands, public_commands, options, option_count);
     exit(count < 2 ? EXIT_FAILURE : EXIT_SUCCESS);
@@ -565,6 +566,8 @@ int main(int argc, char **argv) {
       print_graph_json(&graph);
     else
       print_graph(&graph);
+  } else if (same(action, "_sdk")) {
+    write_sdk_files(&graph);
   } else {
     write_environment_stamp(&graph);
   }

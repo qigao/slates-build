@@ -839,10 +839,43 @@ static BuildTemplate read_template(const Project *p, TemplateId id) {
   return read_build_template(p, template_names[id]);
 }
 
-static void install_edges(NinjaEdges *edges, const Graph *g, Strings *metadata,
-                          const BuildTemplate *templates) {
+static Strings graph_command(const Project *p, const char *action) {
+  Strings args = {0};
+  push(&args, executable_path());
+  push(&args, action);
+  push(&args, "--root");
+  push(&args, p->root);
+  push(&args, "--preset");
+  push(&args, p->name);
+  push(&args, "--platform");
+  push(&args, p->target.platform);
+  push(&args, "--build-dir");
+  push(&args, p->build_dir);
+  push(&args, "--locked-target");
+  push(&args, p->target.id);
+  push(&args, "--locked-host");
+  push(&args, p->host.id);
+  if (p->request->tests)
+    push(&args, "--tests");
+  for (size_t i = 0; i < p->request->targets.count; ++i) {
+    push(&args, "--target");
+    push(&args, p->request->targets.items[i]);
+  }
+  return args;
+}
+
+static void install_edges(NinjaEdges *edges, const Graph *g) {
   Strings inputs[INSTALL_COMPONENT_COUNT] = {0};
-  write_install_plan(g, inputs, metadata, &templates[SDK_JSON], &templates[SDK_PC]);
+  Strings metadata = {0};
+  write_install_plan(g, inputs, &metadata);
+  if (metadata.count) {
+    Strings args = graph_command(g->project, "_sdk");
+    Strings prerequisites = {0};
+    push(&prerequisites, "build.ninja");
+    push(&prerequisites, "config-env.stamp");
+    add_items(&prerequisites, &g->project->inputs);
+    invoke(edges, NULL, &metadata, &prerequisites, &args);
+  }
   for (size_t i = 0; i < g->count; ++i) {
     const Module *m = g->modules[i];
     if (!m->selected || m->tools != &g->project->target || m->test_only)
@@ -946,29 +979,21 @@ void write_environment_stamp(const Graph *g) {
   write_stamp(g->project, templates);
 }
 
-static void regeneration(NinjaEdges *edges, const Project *p,
-                          const Strings *metadata) {
-  Strings args = {0};
-  push(&args, executable_path());
-  push(&args, "gen");
-  push(&args, "--root");
-  push(&args, p->root);
-  push(&args, "--preset");
-  push(&args, p->name);
-  push(&args, "--platform");
-  push(&args, p->target.platform);
-  push(&args, "--build-dir");
-  push(&args, p->build_dir);
-  push(&args, "--locked-target");
-  push(&args, p->target.id);
-  push(&args, "--locked-host");
-  push(&args, p->host.id);
-  if (p->request->tests)
-    push(&args, "--tests");
-  for (size_t i = 0; i < p->request->targets.count; ++i) {
-    push(&args, "--target");
-    push(&args, p->request->targets.items[i]);
-  }
+void write_sdk_files(const Graph *g) {
+  check_identity(g->project, false);
+  BuildTemplate json = read_template(g->project, SDK_JSON);
+  BuildTemplate pc = read_template(g->project, SDK_PC);
+  JINJA_CMETA_ENV *env = create_template_env();
+  compile_build_template(env, &json);
+  compile_build_template(env, &pc);
+  render_install_sdk(g, &json, &pc);
+  jinja_cmeta_release(json.compiled);
+  jinja_cmeta_release(pc.compiled);
+  jinja_cmeta_env_destroy(env);
+}
+
+static void regeneration(NinjaEdges *edges, const Project *p) {
+  Strings args = graph_command(p, "gen");
   Strings inputs = {0};
   push(&inputs, "config-env.stamp");
   add_items(&inputs, &p->inputs);
@@ -980,7 +1005,6 @@ static void regeneration(NinjaEdges *edges, const Project *p,
   Strings outputs = {0};
   for (size_t i = 0; i < sizeof(generated) / sizeof(*generated); ++i)
     push(&outputs, generated[i]);
-  add_items(&outputs, metadata);
   regen->implicit_outputs = edge_files(&outputs);
   regen->inputs = edge_files(&inputs);
   regen->run = edge_value(command(&args));
@@ -1322,9 +1346,8 @@ void emit_ninja(Graph *g) {
     }
   }
   emit_aliases(&edges, g);
-  Strings metadata = {0};
-  install_edges(&edges, g, &metadata, templates);
-  regeneration(&edges, p, &metadata);
+  install_edges(&edges, g);
+  regeneration(&edges, p);
   Text manifest =
       render_manifest(&templates[NINJA_MANIFEST], &edges, (int)depth);
   for (size_t i = 0; i < TEMPLATE_COUNT; ++i)

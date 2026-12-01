@@ -468,7 +468,7 @@ selected source list. `header_only` and `prebuilt` have no compiled sources.
 ```ebnf
 InstallMappings = record {
   "headers"?: list(InstallMapping); "assets"?: list(InstallMapping);
-  "exportTarget"?: Boolean; "version"?: Identifier;
+  "version"?: Identifier;
 };
 InstallMapping = record { "from": Path; "to": String; };
 ```
@@ -483,14 +483,17 @@ installation. `to` uses slash-separated directories relative to the prefix.
 `.` denotes the prefix and `..` is invalid. Conflicting files mapped to
 the same destination fail before copying begins.
 
-`exportTarget: true` includes relocatable metadata with the `dev` component.
-It installs `share/slate/<name>/pkg.json` and
-`lib/pkgconfig/<name>.pc`. The version defaults to the project's `version`,
-or `0.0.0` when neither version is declared.
+An `install` record on a linkable library includes relocatable SDK metadata
+with the `dev` component. An empty record enables export. A matching variant
+can supply the record or override `version`. The `dev` component installs
+`share/slate/<name>/pkg.json` and `lib/pkgconfig/<name>.pc`. The version
+defaults to the project's `version`, or `0.0.0` when neither version is
+declared. Executables and `cmeta_plugin` targets use installation mappings
+for their files.
 Exported include directories and explicit library paths must resolve to
-installed files. Static exports include their link dependencies. Install
+installed files. Slate generates and checks SDK metadata when building the
+`dev` component. Static exports include their link dependencies. Install
 `runtime,dev` together when consuming a shared library and its runtime files.
-Matching variants override `exportTarget` and `version` independently.
 `outputPrefix` applies to `shared` and `cmeta_plugin` and may be empty.
 Source extensions are `.c`, `.cc`, `.cpp`, `.cxx`, `.C`, and `.cu`. GNU-style
 drivers also accept Objective-C `.m` and selected `.c` files listed under

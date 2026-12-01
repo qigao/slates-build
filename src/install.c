@@ -160,7 +160,8 @@ static void plan_module(const Graph *g, const Module *m,
         failf("{}: duplicate SDK export '{}'", m->name, m->name);
       push(metadata, json);
       push(metadata, pc);
-      emit_sdk(g, m, sdk_json, sdk_pc, json, pc);
+      if (sdk_json)
+        emit_sdk(g, m, sdk_json, sdk_pc, json, pc);
       plan_artifact(g, entries, inputs, json,
                     format_string("share/" SLATE_NAME "/{}", m->name));
       plan_artifact(g, entries, inputs, pc, "lib/pkgconfig");
@@ -197,25 +198,37 @@ static void plan_module(const Graph *g, const Module *m,
                   inputs, visited, metadata, sdk_json, sdk_pc);
 }
 
-void write_install_plan(const Graph *g, Strings *inputs, Strings *metadata,
-                        const BuildTemplate *sdk_json,
-                        const BuildTemplate *sdk_pc) {
+static Json *plan_component(const Graph *g, InstallComponent component,
+                            Strings *inputs, Strings *metadata,
+                            const BuildTemplate *sdk_json,
+                            const BuildTemplate *sdk_pc) {
   const Project *p = g->project;
+  Json *entries = json_create_array();
+  Strings visited = {0};
+  for (size_t i = 0; i < g->count; ++i) {
+    const Module *m = g->modules[i];
+    if (m->selected && (!p->request->targets.count ||
+                        contains(&p->request->targets, m->name)))
+      plan_module(g, m, component, entries, inputs, &visited, metadata,
+                  sdk_json, sdk_pc);
+  }
+  return entries;
+}
+
+void write_install_plan(const Graph *g, Strings *inputs, Strings *metadata) {
   Json *plan = own(json_create_object());
   for (unsigned i = 0; i < INSTALL_COMPONENT_COUNT; ++i) {
     const InstallComponent component = (InstallComponent)i;
-    Json *entries = json_create_array();
-    json_set(plan, component_name(component), entries);
-    Strings visited = {0};
-    for (size_t j = 0; j < g->count; ++j) {
-      const Module *m = g->modules[j];
-      if (m->selected && (!p->request->targets.count ||
-                          contains(&p->request->targets, m->name)))
-        plan_module(g, m, component, entries, &inputs[i], &visited, metadata,
-                    sdk_json, sdk_pc);
-    }
+    json_set(plan, component_name(component),
+             plan_component(g, component, &inputs[i], metadata, NULL, NULL));
   }
-  write_json(path(p->build_dir, INSTALL_PLAN), plan);
+  write_json(path(g->project->build_dir, INSTALL_PLAN), plan);
+}
+
+void render_install_sdk(const Graph *g, const BuildTemplate *sdk_json,
+                        const BuildTemplate *sdk_pc) {
+  Strings inputs = {0}, metadata = {0};
+  own(plan_component(g, INSTALL_DEV, &inputs, &metadata, sdk_json, sdk_pc));
 }
 
 typedef struct {
