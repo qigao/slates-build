@@ -641,7 +641,8 @@ Test = record {
 - Each task requires exactly one of `builtin`, `tool`, or `program`. A
   `tool` can name a host-runnable executable target or a preset fragment's
   `tools` entry. A module name takes precedence and must identify a
-  host-runnable executable. Slate prepends the
+  host-runnable executable. The task waits for the module's binary and
+  staged runtime files. For a named tool, Slate prepends the
   declared tool's `args` and resolves its `program` relative to the project
   root or through `PATH`. A declared `HostTool` may also specify `env`,
   `envPrepend`, and `envAppend` (using the host path-list separator `;` on

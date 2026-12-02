@@ -279,6 +279,23 @@ def main() -> int:
             },
         )
 
+        write_text(work / "apps" / "test" / "tool-runtime.txt", "1")
+        write_text(
+            work / "apps" / "test" / "runtime_check_tool.c",
+            '#include <stdio.h>\n'
+            'int main(int argc, char **argv) {\n'
+            '  if (argc != 3) return 1;\n'
+            '  FILE *input = fopen(argv[1], "rb");\n'
+            '  if (!input) return 1;\n'
+            '  int value = fgetc(input);\n'
+            "  if (fclose(input) || value != '1') return 1;\n"
+            '  FILE *output = fopen(argv[2], "wb");\n'
+            '  if (!output) return 1;\n'
+            '  int result = fputc(value, output);\n'
+            '  return fclose(output) || result == EOF;\n'
+            '}\n',
+        )
+        runtime_dir = "host/bin" if host_os == "windows" else "lib"
         write_text(
             work / "apps" / "test" / "main.cpp",
             '#include "shared_api.h"\n'
@@ -299,6 +316,25 @@ def main() -> int:
                 "kind": "executable",
                 "sources": {"files": ["main.cpp"]},
                 "private": {"deps": ["shared"]},
+                "preTasks": [
+                    {
+                        "name": "check_tool_runtime",
+                        "tool": "runtime_check_tool",
+                        "args": [
+                            f"{runtime_dir}/tool-runtime.txt",
+                            "gen/tool-runtime.checked",
+                        ],
+                        "outputs": ["$builddir/gen/tool-runtime.checked"],
+                    }
+                ],
+                "targets": {
+                    "runtime_check_tool": {
+                        "kind": "executable",
+                        "toolchainRole": "host",
+                        "sources": {"files": ["runtime_check_tool.c"]},
+                        "runtimeBins": ["tool-runtime.txt"],
+                    }
+                },
                 "test": {
                     "name": "fixture.cpp",
                     "environment": ["SLATE_LOCAL_ENV=literal;with=separators"],
