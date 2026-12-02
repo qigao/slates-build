@@ -701,7 +701,8 @@ static void task_edges(NinjaEdges *edges, const Graph *g) {
     if (task->tool) {
       const Module *tool = find_module(g, task->tool);
       push(&args, tool->artifact);
-      unique(&inputs, tool->artifact);
+      /* The tool alias brings its staged runtime files into the task edge. */
+      unique(&inputs, module_alias(tool));
       add_items(&args, &task->args);
     } else if (task->program) {
       if (task->env_ops.count) {
