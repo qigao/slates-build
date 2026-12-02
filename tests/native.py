@@ -14,7 +14,10 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 
 def norm(p: Path | str) -> str:
@@ -418,7 +421,81 @@ def main() -> int:
             expect_fail="SDK export has no install mapping",
         )
 
-        # Consume exported SDK via provider: "salts"
+        # Export a vcpkg port using its file lists, including an installed dependency.
+        vcpkg_cfg = json.loads(json.dumps(native_cfg))
+        vcpkg_cfg["platforms"]["native"]["toolchains"][1]["vcpkgRoot"] = "vcpkg-installed"
+        write_json(install_fixture / "config" / "native.json", vcpkg_cfg)
+        tree = install_fixture / "vcpkg-installed"
+        triplet = "fixture-triplet"
+        math_pkg = stage / "share" / "slate" / "math" / "pkg.json"
+        math_lib = (math_pkg.parent / json.loads(math_pkg.read_text(encoding="utf-8"))["public"]["libs"][0]).resolve()
+        lib_rel = f"debug/lib/{math_lib.name}"
+        lib = tree / triplet / lib_rel
+        lib.parent.mkdir(parents=True)
+        shutil.copyfile(math_lib, lib)
+        nested_lib_rel = f"debug/lib/fixture/{math_lib.name}"
+        nested_lib = tree / triplet / nested_lib_rel
+        nested_lib.parent.mkdir()
+        shutil.copyfile(math_lib, nested_lib)
+        header_rel = "include/fixture/math_api.h"
+        write_text(tree / triplet / header_rel, "int math_add(int, int);\n")
+        write_text(tree / triplet / "include" / "unrelated.h", "#error unrelated port\n")
+        license_rel = "share/fixture-port/copyright"
+        write_text(tree / triplet / license_rel, "Fixture license\n")
+        for port, files in (
+            ("fixture-port", [lib_rel, nested_lib_rel, license_rel]),
+            ("fixture-headers", [header_rel]),
+        ):
+            write_text(
+                tree / "vcpkg" / "info" / f"{port}_1.0_{triplet}.list",
+                "".join(f"{triplet}/{name}\n" for name in files),
+            )
+        write_text(
+            tree / "vcpkg" / "status",
+            f"Package: fixture-port\nArchitecture: {triplet}\n"
+            "Depends: fixture-headers\nStatus: install ok installed\n",
+        )
+        write_text(install_fixture / "lib" / "a.c", '#include <fixture/math_api.h>\n'
+                   "int f(void) { return math_add(12, 12); }\n")
+        write_text(install_fixture / "lib" / "main.c",
+                   "int f(void);\nint main(void) { return f() != 34; }\n")
+        write_json(
+            install_module,
+            {
+                "targets": {
+                    "a": {
+                        "kind": "static",
+                        "sources": {"files": ["a.c"]},
+                        "public": {"deps": ["fixture_port"]},
+                        "install": {},
+                    },
+                    "fixture_port": {
+                        "kind": "external",
+                        "package": {"provider": "vcpkg", "name": "fixture-port"},
+                        "install": {},
+                    },
+                    "vcpkg_app": {
+                        "kind": "executable",
+                        "sources": {"files": ["main.c"]},
+                        "private": {"deps": ["a"]},
+                    },
+                },
+            },
+        )
+        run_at(install_fixture, [str(builder), "run", "--target", "vcpkg_app"])
+        port_stage = work / "vcpkg-stage"
+        run_at(install_fixture, [str(builder), "install", "--target", "a", "--prefix", norm(port_stage)])
+        port_manifest = port_stage / "share" / "slate" / "fixture_port" / "pkg.json"
+        port_usage = json.loads(port_manifest.read_text(encoding="utf-8"))["public"]
+        assert port_usage["includeDirs"] == ["../../../include"]
+        assert port_usage["libs"] == [f"../../../lib/{math_lib.name}"]
+        assert (port_stage / header_rel).is_file()
+        assert (port_stage / "lib" / math_lib.name).is_file()
+        assert (port_stage / "lib" / "fixture" / math_lib.name).is_file()
+        assert (port_stage / "share" / "licenses" / "fixture-port" / "copyright").is_file()
+        assert not (port_stage / "include" / "unrelated.h").exists()
+
+        # Consume exported SDK via a named provider.
         consumer = work / "sdk-consumer"
         write_json(consumer / "config" / "native.json", native_cfg)
         write_text(consumer / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
@@ -443,12 +520,14 @@ def main() -> int:
             "name": "ext_shared",
             "package": {"provider": "salts", "file": "pkg.json"},
         }
-        write_json(pkg_json.with_name("module.json"), companion)
         consumer_project["libraries"] = [norm(pkg_json.with_name("module.json"))]
         write_json(consumer / "slate.json", consumer_project)
         app_manifest = consumer / "app" / "module.json"
         write_json(app_manifest, {"name": "consumer_app", **consumer_app})
-        run_at(consumer, [str(builder), "test", "--target", "consumer_app"])
+        for provider in ("salts", "local"):
+            companion["package"]["provider"] = provider
+            write_json(pkg_json.with_name("module.json"), companion)
+            run_at(consumer, [str(builder), "test", "--target", "consumer_app"])
 
         # Load the same producer manifest without a wrapper after relocating the SDK.
         moved_sdk = work / "relocated SDK"
@@ -536,6 +615,58 @@ def main() -> int:
         )
         assert (app_stage / "share" / "fixture" / "main.c").is_file()
         assert not (app_stage / "share" / "slate" / "consumer_app").exists()
+
+        # Use a real SDK archive via HTTP, then reuse the verified cache offline.
+        sdk_archive = work / "remote-sdk.tar"
+        run_at(
+            work,
+            [str(builder), "fs", "pack", "-C", norm(reexport), norm(sdk_archive),
+             *sorted(p.name for p in reexport.iterdir())],
+        )
+        digest = hashlib.sha256(sdk_archive.read_bytes()).hexdigest()
+        write_json(sdk_fragment, {"libraries": []})
+        consumer_app["private"]["deps"] = ["remote_adapter"]
+        remote_package = {
+            "provider": "remote",
+            "url": "",
+            "sha256": "0" * 64,
+            "file": "share/slate/adapter/pkg.json",
+        }
+        remote_adapter = {"kind": "external", "package": remote_package, "install": {}}
+        remote_app = {
+            "name": "consumer_app",
+            **consumer_app,
+            "targets": {"remote_adapter": remote_adapter},
+        }
+        remote_args = ["--build-dir", "remote-build"]
+        remote_test = [str(builder), "test", "--target", "consumer_app", *remote_args]
+        remote_env = {**env, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+        handler = partial(SimpleHTTPRequestHandler, directory=work)
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            remote_package["url"] = f"http://127.0.0.1:{server.server_port}/{sdk_archive.name}"
+            http_thread = Thread(target=server.serve_forever, daemon=True)
+            http_thread.start()
+            try:
+                write_json(app_manifest, remote_app)
+                run_at(consumer, remote_test, env=remote_env, expect_fail="remote SDK SHA-256 mismatch")
+                cache = consumer / "remote-build" / "packages"
+                assert not list(cache.iterdir()), "Failed download left a published SDK"
+                remote_package["sha256"] = digest
+                write_json(app_manifest, remote_app)
+                run_at(consumer, remote_test, env=remote_env)
+            finally:
+                server.shutdown()
+                http_thread.join()
+        run_at(consumer, remote_test, env=remote_env)
+        assert (cache / digest / remote_package["file"]).is_file()
+        remote_stage = work / "remote-reexport"
+        run_at(
+            consumer,
+            [str(builder), "install", "--target", "remote_adapter", "--prefix", norm(remote_stage), *remote_args],
+            env=remote_env,
+        )
+        assert (remote_stage / "share" / "slate" / "remote_adapter" / "pkg.json").is_file()
+        assert (remote_stage / "include" / "shared_api.h").is_file()
 
         # ---- 2. Relocated install tree template verification ----
         if ns.install_tree:

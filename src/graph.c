@@ -535,7 +535,7 @@ static Json *graph_headers(const Project *p, const Module *m,
 
   for (size_t i = 0; i < m->install_count; ++i) {
     const InstallMapping *mapping = &m->install[i];
-    if (mapping->component != INSTALL_DEV)
+    if (mapping->component != INSTALL_DEV || mapping->directory_reference)
       continue;
     const char *from = mapping->from;
     if (strchr(from, '*'))

@@ -551,12 +551,15 @@ emit `-L` or `/LIBPATH:`, and existing matching files become Ninja inputs.
 ### Package providers
 
 ```ebnf
-Package = VcpkgPackage | SaltsPackage ;
+Package = VcpkgPackage | LocalPackage | RemotePackage ;
 VcpkgPackage = record {
   "provider": "vcpkg"; "name": Identifier;
   "pc"?: Identifier; "static"?: Boolean;
 };
-SaltsPackage = record { "provider": "salts"; "file": Path; };
+LocalPackage = record { "provider": ("local" | "salts"); "file": Path; };
+RemotePackage = record {
+  "provider": "remote"; "url": String; "sha256": String; "file": Path;
+};
 ```
 
 `external` requires a package. `prebuilt` accepts a package or explicit
@@ -574,9 +577,30 @@ Without a corresponding .pc, the default lookup falls back to the port's
 listed headers and directly listed libraries. An explicit `pc` requires
 that metadata. Changes to installed metadata trigger Ninja regeneration.
 
-The Salts provider loads an installed `pkg.json` and resolves its paths
-relative to that file. It checks the target OS, architecture, Windows
-compiler ABI, and MSVC debug versus non-debug configuration.
+An `install` record on a vcpkg target enables SDK export. When the record
+supplies no development mappings, Slate uses the installed port file lists
+to copy headers, link files for the selected configuration, and the port's
+copyright file. Same-triplet dependencies use the same file selection.
+Headers and link files preserve their paths under `include` and `lib`.
+Copyright files go to `share/licenses/<port>`. Explicit `install.headers`
+mappings supply the development layout when present.
+
+The `local` provider reads an installed `pkg.json`. Its `file` resolves from
+the declaring module. `salts` is a compatibility spelling for `local`.
+
+The `remote` provider restores a `.tar`, `.tar.gz`, or `.zip` archive over
+HTTP or HTTPS. The `url` supports module substitutions. `sha256` contains 64
+hex digits. `file` names the package manifest relative to the archive root.
+On a cache miss Slate uses the host's `curl`, verifies the archive digest and
+extracts the verified asset before publishing it under
+`$builddir/packages/<sha256>`. A cache hit uses the same verified extraction.
+Use a matching variant to select the URL and digest for each SDK profile.
+
+Both manifest providers resolve SDK usage paths relative to `pkg.json` and
+validate the target OS, architecture, Windows compiler ABI, and MSVC debug
+configuration. Paths in a remote manifest stay inside the restored archive.
+A manifest in `<prefix>/share/slate/<target>/pkg.json` supplies its
+prefix-relative development layout for downstream SDK installation.
 
 ### Merge precedence
 

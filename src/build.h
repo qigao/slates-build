@@ -142,6 +142,7 @@ typedef struct {
   const char *from;
   const char *to;
   InstallComponent component;
+  bool directory_reference;
 } InstallMapping;
 
 typedef enum {
@@ -322,7 +323,10 @@ void write_file(const char *path, const char *data, size_t length);
 int remove_file(const char *path);
 int remove_dir_empty(const char *path);
 void remove_tree(const char *path);
+int try_rename_path(const char *source, const char *destination);
 void rename_path(const char *source, const char *destination);
+const char *make_temp_dir(const char *base);
+void sha256_file_hex(const char *file, char out[65]);
 void touch_file(const char *path);
 void chmod_file(const char *path, int mode);
 int file_mode(const char *path);
@@ -401,6 +405,7 @@ unsigned parse_install_components(const char *names);
 const char *install_prefix(const Project *project, const char *override);
 void add_install_mapping(Module *module, InstallComponent component,
                          const char *from, const char *to, const char *where);
+void add_sdk_directory(Module *module, const char *from, const char *to);
 void write_install_plan(const Graph *graph, Strings *inputs, Strings *metadata);
 void render_install_sdk(const Graph *graph, const BuildTemplate *sdk_json,
                         const BuildTemplate *sdk_pc);
