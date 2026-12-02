@@ -142,6 +142,17 @@ same local manifest format. [See the sample SDK](examples.md#export-and-consume-
 }
 ```
 
+For SDKs that ship on independent release cycles, set `install.packageDeps`
+to `true` on the producer's library target. Slate records the upstream
+packages' published names, exact versions, and the
+public, private link, or runtime edges in the new `pkg.json`. It leaves
+the referenced packages' headers, link inputs, and runtime files out of
+that manifest and the library's install closure. Executables still install
+their full runtime closure. The consumer lists both the SDK and all its referenced
+packages in `libraries`, or declares package providers under the original
+names. Slate fails configuration when a required name or version differs.
+The consumer toolchain supplies its configured runtime files.
+
 The `remote` provider consumes the same producer manifest from a pinned
 archive. This example imports the Windows x64 LLVM-MinGW SaltsBase SDK.
 

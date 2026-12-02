@@ -131,7 +131,7 @@ def main() -> int:
             f'"{salts_base}/lib/libxml_parser.a"',
             f'"{salts_base}/lib/libquery_vm.a"',
             f'"{salts_utils}/lib/libmustache.a"',
-            f'"{salts_utils}/lib/libjinja_cmeta.dll.a"',
+            f'"{salts_utils}/lib/libjinja.dll.a"',
             f'"{cmeta}/lib/libcmeta_cmeta.a"',
             f'"{salts_base}/lib/libsalts.dll.a"',
             "-lshell32",
@@ -140,7 +140,8 @@ def main() -> int:
         exe_out = str((bin_dir / "slate.exe").resolve()).replace("\\", "/")
         for dll in (
             Path(salts_base) / "bin" / "libsalts.dll",
-            Path(salts_utils) / "bin" / "libjinja_cmeta.dll",
+            Path(salts_base) / "bin" / "libunicode.dll",
+            Path(salts_utils) / "bin" / "libjinja.dll",
         ):
             shutil.copy2(dll, bin_dir / dll.name)
     elif is_mac:
@@ -151,7 +152,8 @@ def main() -> int:
             f'"{salts_base}/lib/libxml_parser.a"',
             f'"{salts_base}/lib/libquery_vm.a"',
             f'"{salts_utils}/lib/libmustache.a"',
-            f'"{salts_utils}/lib/libjinja_cmeta.dylib"',
+            f'"{salts_utils}/lib/libjinja.dylib"',
+            f'"{salts_base}/lib/libunicode.dylib"',
             f'"{cmeta}/lib/libcmeta_cmeta.a"',
             f'"{salts_base}/lib/libsalts.dylib"',
         ]
@@ -165,7 +167,8 @@ def main() -> int:
             f'"{salts_base}/lib/libxml_parser.a"',
             f'"{salts_base}/lib/libquery_vm.a"',
             f'"{salts_utils}/lib/libmustache.a"',
-            f'"{salts_utils}/lib/libjinja_cmeta.so"',
+            f'"{salts_utils}/lib/libjinja.so"',
+            f'"{salts_base}/lib/libunicode.so"',
             f'"{cmeta}/lib/libcmeta_cmeta.a"',
             f'"{salts_base}/lib/libsalts.so"',
         ]

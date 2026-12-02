@@ -194,6 +194,9 @@ struct Module {
   const char *cuda_compiler;
   const Json *data;
   const Json *package;
+  const Json *dependency_versions;
+  const char *sdk_name;
+  const char *sdk_version;
   const Toolchain *tools;
   ModuleKind kind;
   Strings sources;
@@ -203,6 +206,7 @@ struct Module {
   Strings private_deps;
   Strings runtime_deps;
   Strings runtime_bins;
+  Strings sdk_runtime_bins;
   Strings debug_symbols;
   Strings objects;
   Strings test_args;
@@ -212,6 +216,7 @@ struct Module {
   size_t install_count;
   size_t install_capacity;
   Usage public_usage;
+  Usage declared_public_usage;
   Usage private_usage;
   Usage compile_usage;
   Settings options;
@@ -222,7 +227,9 @@ struct Module {
   bool cxx;
   bool test_only;
   bool export_target;
+  bool export_package_deps;
   bool direct_sdk;
+  bool sdk_shared;
   const char *export_version;
 };
 
@@ -384,6 +391,9 @@ const char *package_abi(const Toolchain *tools);
 Module *find_module(const Graph *graph, const char *name);
 Task *producer(const Graph *graph, const char *output);
 void link_modules(const Graph *graph, const Module *module, Strings *order);
+void ordered_link_modules(const Graph *graph, const Module *module,
+                          Strings *order, bool stop_at_package);
+void merge_compile_usage(Usage *out, const Usage *in);
 void print_graph(const Graph *graph);
 void print_graph_json(const Graph *graph);
 bool module_runnable(const Project *project, const Module *module);

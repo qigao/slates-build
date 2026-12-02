@@ -5,7 +5,9 @@
 
 Struct(SdkContext, (vstr, name), (vstr, version), (vstr, os), (vstr, arch),
        (vstr, abi), (vstr, config), (vstr, usage), (vstr, runtime),
-       (vstr, cflags), (vstr, libs));
+       (vstr, private_usage), (vstr, runtime_deps), (vstr, dependency_versions),
+       (vstr, requires), (vstr, requires_private), (vstr, linkage), (vstr, cflags),
+       (vstr, libs));
 
 static const char *join_relative(const char *dir, const char *name) {
   return *name ? format_string("{}/{}", dir, name) : dir;
@@ -115,23 +117,69 @@ static void sdk_link_usage(const Graph *g, const Module *m, const Usage *usage,
   }
 }
 
+static void sdk_compile_usage(const Graph *g, const Module *m, Usage *usage,
+                              Strings *packages, Strings *visited) {
+  if (contains(visited, m->name))
+    return;
+  push(visited, m->name);
+  for (size_t i = 0; i < m->public_deps.count; ++i) {
+    const Module *dep = find_module(g, m->public_deps.items[i]);
+    if (dep->sdk_name)
+      unique(packages, dep->name);
+    else
+      sdk_compile_usage(g, dep, usage, packages, visited);
+  }
+  merge_compile_usage(usage, &m->declared_public_usage);
+}
+
 static void sdk_runtime(const Graph *g, const Module *m, Strings *visited,
-                        Strings *files) {
+                        Strings *files, Strings *packages) {
   if (contains(visited, m->name) || m->test_only)
     return;
   push(visited, m->name);
+  if (packages && m->sdk_name) {
+    unique(packages, m->name);
+    return;
+  }
   if (m->kind == MODULE_SHARED)
     unique(files, join_relative(artifact_install_dir(g, m->artifact),
                                 filename(m->artifact)));
   if (m->kind == MODULE_EXECUTABLE)
     return;
   const char *directory = same(m->tools->os, "windows") ? "bin" : "lib";
-  for (size_t i = 0; i < m->runtime_bins.count; ++i)
-    unique(files, join_relative(directory, filename(m->runtime_bins.items[i])));
+  const Strings *bins = packages ? &m->sdk_runtime_bins : &m->runtime_bins;
+  for (size_t i = 0; i < bins->count; ++i)
+    unique(files, join_relative(directory, filename(bins->items[i])));
   const Strings *deps[] = {&m->public_deps, &m->private_deps, &m->runtime_deps};
   for (size_t j = 0; j < sizeof(deps) / sizeof(*deps); ++j)
     for (size_t i = 0; i < deps[j]->count; ++i)
-      sdk_runtime(g, find_module(g, deps[j]->items[i]), visited, files);
+      sdk_runtime(g, find_module(g, deps[j]->items[i]), visited, files,
+                  packages);
+}
+
+static void package_references(const Graph *g, const Module *m,
+                               const Strings *packages, Json *names,
+                               Json *versions, Text *requires) {
+  for (size_t i = 0; i < packages->count; ++i) {
+    const Module *dep = find_module(g, packages->items[i]);
+    if (!identifier(dep->sdk_name) || !dep->sdk_version ||
+        !identifier(dep->sdk_version))
+      failf("{}: SDK dependency {} requires its published name and version",
+            m->name, dep->name);
+    const char *previous = json_get_string(versions, dep->sdk_name);
+    if (previous) {
+      if (!same(previous, dep->sdk_version))
+        failf("{}: conflicting SDK versions for {}", m->name, dep->sdk_name);
+      continue;
+    }
+    json_add(names, json_create_string(dep->sdk_name));
+    json_set(versions, dep->sdk_name, json_create_string(dep->sdk_version));
+    if (requires) {
+      if (requires->length)
+        append(requires, ", ");
+      append_format(requires, "{} = {}", dep->sdk_name, dep->sdk_version);
+    }
+  }
 }
 
 void emit_sdk(const Graph *g, const Module *m, const BuildTemplate *json,
@@ -142,6 +190,9 @@ void emit_sdk(const Graph *g, const Module *m, const BuildTemplate *json,
   Json *cflags = json_create_array(), *dirs = json_create_array();
   Json *libs = json_create_array(), *link_flags = json_create_array();
   Json *runtime = own(json_create_array());
+  Json *versions = own(json_create_object());
+  Json *private_usage = own(json_create_object());
+  Json *runtime_deps = own(json_create_array());
   json_set(usage, "includeDirs", includes);
   json_set(usage, "defines", defs);
   json_set(usage, "flags", cflags);
@@ -149,7 +200,18 @@ void emit_sdk(const Graph *g, const Module *m, const BuildTemplate *json,
   json_set(usage, "libs", libs);
   json_set(usage, "linkFlags", link_flags);
   Text pc_cflags = {0}, pc_dirs = {0}, pc_libs = {0};
+  Text requires = {0}, requires_private = {0};
+  Strings public_packages = {0}, link_packages = {0}, runtime_packages = {0};
+  Usage own_usage = {0};
   const Usage *u = &m->public_usage;
+  if (m->export_package_deps) {
+    if (m->sdk_name)
+      failf("{}: packageDeps requires a library built by this project",
+            m->name);
+    Strings visited = {0};
+    sdk_compile_usage(g, m, &own_usage, &public_packages, &visited);
+    u = &own_usage;
+  }
   for (size_t i = 0; i < u->includes.count; ++i) {
     const char *dir = mapped_path(g, m, u->includes.items[i], true);
     pkg_path(includes, dir);
@@ -177,9 +239,14 @@ void emit_sdk(const Graph *g, const Module *m, const BuildTemplate *json,
   Strings closure = {0}, visited = {0}, files = {0};
   push(&closure, m->name);
   if (m->kind != MODULE_SHARED)
-    link_modules(g, m, &closure);
+    ordered_link_modules(g, m, &closure, m->export_package_deps);
   for (size_t i = 0; i < closure.count; ++i) {
     const Module *dep = find_module(g, closure.items[i]);
+    if (dep != m && m->export_package_deps && dep->sdk_name) {
+      if (!contains(&public_packages, dep->name))
+        unique(&link_packages, dep->name);
+      continue;
+    }
     const char *artifact = dep->import_lib ? dep->import_lib : dep->artifact;
     if (artifact) {
       const char *file = mapped_path(g, m, artifact, false);
@@ -192,7 +259,26 @@ void emit_sdk(const Graph *g, const Module *m, const BuildTemplate *json,
       sdk_link_usage(g, m, &dep->private_usage, dirs, libs, link_flags,
                      &pc_dirs, &pc_libs);
   }
-  sdk_runtime(g, m, &visited, &files);
+  sdk_runtime(g, m, &visited, &files,
+              m->export_package_deps ? &runtime_packages : NULL);
+  if (public_packages.count) {
+    Json *deps = json_create_array();
+    package_references(g, m, &public_packages, deps, versions,
+                       m->kind == MODULE_SHARED ? &requires_private : &requires);
+    json_set(usage, "deps", deps);
+  }
+  if (link_packages.count) {
+    Json *deps = json_create_array();
+    package_references(g, m, &link_packages, deps, versions, &requires_private);
+    json_set(private_usage, "deps", deps);
+  }
+  Strings runtime_only = {0};
+  for (size_t i = 0; i < runtime_packages.count; ++i) {
+    const char *name = runtime_packages.items[i];
+    if (!contains(&public_packages, name) && !contains(&link_packages, name))
+      push(&runtime_only, name);
+  }
+  package_references(g, m, &runtime_only, runtime_deps, versions, NULL);
   for (size_t i = 0; i < files.count; ++i)
     pkg_path(runtime, files.items[i]);
   const SdkContext context = {
@@ -205,6 +291,16 @@ void emit_sdk(const Graph *g, const Module *m, const BuildTemplate *json,
       .config = vstr_from_cstr(g->project->config),
       .usage = vstr_from_cstr(encode_json(usage)),
       .runtime = vstr_from_cstr(encode_json(runtime)),
+      .private_usage =
+          vstr_from_cstr(link_packages.count ? encode_json(private_usage) : ""),
+      .runtime_deps =
+          vstr_from_cstr(runtime_only.count ? encode_json(runtime_deps) : ""),
+      .dependency_versions = vstr_from_cstr(
+          json_object_size(versions) ? encode_json(versions) : ""),
+      .requires = vstr_from_cstr(contents(&requires)),
+      .requires_private = vstr_from_cstr(contents(&requires_private)),
+      .linkage = vstr_from_cstr(m->export_package_deps && m->kind == MODULE_SHARED
+                                   ? "shared" : ""),
       .cflags = vstr_from_cstr(contents(&pc_cflags)),
       .libs = vstr_from_cstr(format_string(
           "{}{}{}", contents(&pc_dirs),
@@ -223,11 +319,22 @@ void emit_sdk(const Graph *g, const Module *m, const BuildTemplate *json,
     "slate.sdk.context." #field, #field, offsetof(SdkContext, field),    \
         str                                                                    \
   }
-  const cmeta_data_field_desc fields[] = {SDK_FIELD(name),   SDK_FIELD(version),
-                                          SDK_FIELD(os),     SDK_FIELD(arch),
-                                          SDK_FIELD(abi),    SDK_FIELD(config),
-                                          SDK_FIELD(usage),  SDK_FIELD(runtime),
-                                          SDK_FIELD(cflags), SDK_FIELD(libs)};
+  const cmeta_data_field_desc fields[] = {SDK_FIELD(name),
+                                          SDK_FIELD(version),
+                                          SDK_FIELD(os),
+                                          SDK_FIELD(arch),
+                                          SDK_FIELD(abi),
+                                          SDK_FIELD(config),
+                                          SDK_FIELD(usage),
+                                          SDK_FIELD(runtime),
+                                          SDK_FIELD(private_usage),
+                                          SDK_FIELD(runtime_deps),
+                                          SDK_FIELD(dependency_versions),
+                                          SDK_FIELD(requires),
+                                          SDK_FIELD(requires_private),
+                                          SDK_FIELD(linkage),
+                                          SDK_FIELD(cflags),
+                                          SDK_FIELD(libs)};
 #undef SDK_FIELD
   const cmeta_data_struct_shape shape = {StructMeta(SdkContext), fields,
                                          sizeof(fields) / sizeof(*fields)};

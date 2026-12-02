@@ -18,7 +18,7 @@ Download a CLI archive for your host from [GitHub Releases](https://github.com/q
 Extract it and put its `bin/` directory on `PATH`. Slate uses Ninja 1.10 or later
 and the compiler selected by your project's toolchain.
 
-Build Slate itself directly with Slate and Ninja. Slate CI pins **SaltsBase 0.1.11**, **SaltsUtils 0.1.11**, and **CMeta 0.1.12**. Native CI verifies the SDK archives and bootstrap Slate, runs a two-stage self-host build and `tests/native.py`, and packages `.zip` or `.tar.gz` archives for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64. [Native CI](.github/workflows/ci.yml) · [Pinned inputs](.github/ci-inputs.json)
+Build Slate itself directly with Slate and Ninja. Slate CI pins **Slate 0.1.23** for bootstrapping, **SaltsBase 0.1.15**, **SaltsUtils 0.1.14**, and **CMeta 0.1.13**. Native CI verifies the SDK archives and bootstrap Slate, runs a two-stage self-host build and `tests/native.py`, and packages `.zip` or `.tar.gz` archives for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64. [Native CI](.github/workflows/ci.yml) · [Pinned inputs](.github/ci-inputs.json)
 
 Set `SALTS_BASE_ROOT`, `SALTS_UTILS_ROOT`, `CMETA_ROOT`, and (on Windows) `LLVM_MINGW_ROOT` in `.env` (see [`.env.example`](.env.example)), then build and install with Slate:
 

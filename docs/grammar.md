@@ -468,7 +468,7 @@ selected source list. `header_only` and `prebuilt` have no compiled sources.
 ```ebnf
 InstallMappings = record {
   "headers"?: list(InstallMapping); "assets"?: list(InstallMapping);
-  "version"?: Identifier;
+  "version"?: Identifier; "packageDeps"?: Boolean;
 };
 InstallMapping = record { "from": Path; "to": String; };
 ```
@@ -494,6 +494,15 @@ Exported include directories and explicit library paths must resolve to
 installed files. Slate generates and checks SDK metadata when building the
 `dev` component. Static exports include their link dependencies. Install
 `runtime,dev` together when consuming a shared library and its runtime files.
+When `packageDeps` is `true`, the metadata references imported SDKs by
+their published name and exact version. `public.deps` carries public usage,
+`private.deps` retains private static link dependencies, and `runtimeDeps`
+retains runtime-only dependencies. Every referenced name has an entry in
+`dependencyVersions`. Import these packages under their published names.
+An exported shared library records `linkage: "shared"`, which preserves
+the shared link boundary when it is imported. Its public dependencies
+still supply compile requirements and runtime files.
+The consumer's toolchain provides the configured compiler runtime files.
 `outputPrefix` applies to `shared` and `cmeta_plugin` and may be empty.
 Source extensions are `.c`, `.cc`, `.cpp`, `.cxx`, `.C`, and `.cu`. GNU-style
 drivers also accept Objective-C `.m` and selected `.c` files listed under
@@ -776,7 +785,7 @@ declared task producer; its output participates in Ninja's dependency graph.
 | `compile_gnu.json.j2`, `compile_msvc.json.j2` | Strings `standard`, `triple`, `darwin_arch`, `sysroot`, `source`, `output`, `depfile`. Booleans `cxx`, `objc`, `pic`. Lists of strings `includes`, `defines`, `flags`. Record `policy` below. |
 | `link_*.json.j2`, `archive_*.json.j2` | Strings `os`, `machine`, `triple`, `darwin_arch`, `sysroot`, `output`, `output_name`, `import_lib`, `pdb`, `lto`, `sanitizers`. Boolean `shared`. List of strings `lib_dirs`. |
 | `build.ninja.j2` | Integer `link_pool_depth`. List `rules` with string fields `name`, `kind`. List `edges` with string fields `rule`, `outputs`, `implicit_outputs`, `inputs`, `implicit_inputs`, `order_only`, `run`, `response`, `argv`, `dep`. |
-| `pkg.json.j2`, `pkg.pc.j2` | Strings `name`, `version`, `os`, `arch`, `abi`, `config`. The `usage` and `runtime` strings contain JSON. The `cflags` and `libs` strings contain escaped pkg-config fragments. |
+| `pkg.json.j2`, `pkg.pc.j2` | Strings `name`, `version`, `os`, `arch`, `abi`, `config`, `linkage`. The `usage` and `runtime` strings contain JSON. The optional JSON fragments `private_usage`, `runtime_deps`, and `dependency_versions` are empty when absent. The `cflags`, `libs`, `requires`, and `requires_private` strings contain pkg-config fragments. |
 
 Compile `policy` has string fields `optimization`, `debug_info`, `warnings`,
 `runtime_lib`, `rtti`, `exceptions`, `lto`, `sanitizers`, and

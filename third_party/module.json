@@ -349,11 +349,12 @@
           },
           "public": {
             "libs": [
-              "${envPath:SALTS_UTILS_ROOT}/lib/libjinja_cmeta.dll.a"
+              "${envPath:SALTS_UTILS_ROOT}/lib/libjinja.dll.a"
             ]
           },
           "runtimeBins": [
-            "${envPath:SALTS_UTILS_ROOT}/bin/libjinja_cmeta.dll"
+            "${envPath:SALTS_UTILS_ROOT}/bin/libjinja.dll",
+            "${envPath:SALTS_BASE_ROOT}/bin/libunicode.dll"
           ]
         },
         {
@@ -363,11 +364,12 @@
           },
           "public": {
             "libs": [
-              "${envPath:SALTS_UTILS_ROOT}/lib/jinja_cmeta.lib"
+              "${envPath:SALTS_UTILS_ROOT}/lib/jinja.lib"
             ]
           },
           "runtimeBins": [
-            "${envPath:SALTS_UTILS_ROOT}/bin/jinja_cmeta.dll"
+            "${envPath:SALTS_UTILS_ROOT}/bin/jinja.dll",
+            "${envPath:SALTS_BASE_ROOT}/bin/unicode.dll"
           ]
         },
         {
@@ -376,11 +378,13 @@
           },
           "public": {
             "libs": [
-              "${envPath:SALTS_UTILS_ROOT}/lib/libjinja_cmeta.so"
+              "${envPath:SALTS_UTILS_ROOT}/lib/libjinja.so",
+              "${envPath:SALTS_BASE_ROOT}/lib/libunicode.so"
             ]
           },
           "runtimeBins": [
-            "${envPath:SALTS_UTILS_ROOT}/lib/libjinja_cmeta.so"
+            "${envPath:SALTS_UTILS_ROOT}/lib/libjinja.so",
+            "${envPath:SALTS_BASE_ROOT}/lib/libunicode.so"
           ]
         },
         {
@@ -389,11 +393,13 @@
           },
           "public": {
             "libs": [
-              "${envPath:SALTS_UTILS_ROOT}/lib/libjinja_cmeta.dylib"
+              "${envPath:SALTS_UTILS_ROOT}/lib/libjinja.dylib",
+              "${envPath:SALTS_BASE_ROOT}/lib/libunicode.dylib"
             ]
           },
           "runtimeBins": [
-            "${envPath:SALTS_UTILS_ROOT}/lib/libjinja_cmeta.dylib"
+            "${envPath:SALTS_UTILS_ROOT}/lib/libjinja.dylib",
+            "${envPath:SALTS_BASE_ROOT}/lib/libunicode.dylib"
           ]
         }
       ]
