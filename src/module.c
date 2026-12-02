@@ -264,7 +264,7 @@ static void apply_module_fields(Graph *g, Module *m, const Json *value,
   const Json *install = member(value, "install");
   if (install) {
     const char *where = format_string("{}.install", origin);
-    check_fields(install, where, " headers assets version ");
+    check_fields(install, where, " headers assets version packageDeps ");
     m->export_target = m->kind != MODULE_EXECUTABLE &&
                        !same(json_get_string(m->data, "kind"), "cmeta_plugin");
     const char *version = optional_string(member(install, "version"), where);
@@ -272,6 +272,12 @@ static void apply_module_fields(Graph *g, Module *m, const Json *value,
       if (!identifier(version))
         failf("{}: invalid SDK version '{}'", where, version);
       m->export_version = version;
+    }
+    const Json *package_deps = member(install, "packageDeps");
+    if (package_deps) {
+      if (!m->export_target || json_type(package_deps) != JSON_BOOL)
+        failf("{}: packageDeps requires a library export and a boolean", where);
+      m->export_package_deps = json_bool(package_deps);
     }
     const char *fields[] = {"assets", "headers"};
     for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {

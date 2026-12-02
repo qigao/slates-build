@@ -674,6 +674,68 @@ def main() -> int:
         assert (remote_stage / "share" / "slate" / "remote_adapter" / "pkg.json").is_file()
         assert (remote_stage / "include" / "shared_api.h").is_file()
 
+        # Export the dependency as a reference to the separately installed SDK.
+        linked_stage = consumer / "linked SDK"
+        linked_pkg = linked_stage / "share" / "slate" / "adapter" / "pkg.json"
+        linked_install = [str(builder), "install", "--target", "adapter", "--prefix", norm(linked_stage)]
+        producer_libraries = {"libraries": [norm(moved_pkg)]}
+        linked_libraries = {"libraries": [norm(linked_pkg), norm(moved_pkg)]}
+        consumer_app["private"]["deps"] = ["adapter", "shared"]
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        write_json(sdk_fragment, {"libraries": [norm(reexport_pkg), norm(moved_pkg)]})
+        run_at(consumer, test_sdk, env=env, expect_fail="runtime staging collision")
+
+        adapter["install"]["packageDeps"] = True
+        write_json(app_manifest, adapter)
+        write_json(sdk_fragment, producer_libraries)
+        run_at(consumer, linked_install, env=env)
+        linked_manifest = json.loads(linked_pkg.read_text(encoding="utf-8"))
+        expected_versions = {"shared": pkg_data["version"]}
+        assert linked_manifest["dependencyVersions"] == expected_versions
+        assert linked_manifest["public"]["deps"] == ["shared"]
+        assert not linked_manifest["public"]["includeDirs"]
+        assert not linked_manifest["runtimeBins"]
+        assert not (linked_stage / "include" / "shared_api.h").exists()
+        for declared_runtime in pkg_data["runtimeBins"]:
+            built_runtime = (moved_pkg.parent / declared_runtime).resolve()
+            assert not (linked_stage / built_runtime.relative_to(moved_sdk)).exists()
+        pc = (linked_stage / "lib" / "pkgconfig" / "adapter.pc").read_text(encoding="utf-8")
+        assert f'Requires: shared = {pkg_data["version"]}\n' in pc
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        write_json(sdk_fragment, linked_libraries)
+        run_at(consumer, test_sdk, env=env)
+
+        consumer_app["private"]["deps"] = ["adapter"]
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        write_json(sdk_fragment, {"libraries": [norm(linked_pkg)]})
+        run_at(consumer, test_sdk, env=env, expect_fail="adapter references missing target shared")
+        write_json(sdk_fragment, linked_libraries)
+        write_json(moved_pkg, {**pkg_data, "version": "9.0.0"})
+        run_at(consumer, test_sdk, env=env, expect_fail="adapter requires SDK shared version")
+        write_json(moved_pkg, pkg_data)
+
+        adapter["private"] = adapter.pop("public")
+        write_text(consumer / "app" / "main.c",
+                   'int adapter_value(void);\nint main(void) { return adapter_value() == 34 ? 0 : 1; }\n')
+        for kind, scope in (("static", "private"), ("shared", "runtimeDeps")):
+            adapter["kind"] = kind
+            export = f"{export_macro}\n" if kind == "shared" else ""
+            write_text(consumer / "app" / "adapter.c",
+                       f'#include "shared_api.h"\n{export}'
+                       'int adapter_value(void) { return shared_value(); }\n')
+            write_json(app_manifest, adapter)
+            write_json(sdk_fragment, producer_libraries)
+            run_at(consumer, linked_install, env=env)
+            linked_manifest = json.loads(linked_pkg.read_text(encoding="utf-8"))
+            assert linked_manifest["dependencyVersions"] == expected_versions
+            assert "deps" not in linked_manifest["public"]
+            assert linked_manifest[scope] == ({"deps": ["shared"]} if kind == "static" else ["shared"])
+            assert len(linked_manifest["runtimeBins"]) == (1 if kind == "shared" else 0)
+            assert linked_manifest.get("linkage") == ("shared" if kind == "shared" else None)
+            write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+            write_json(sdk_fragment, linked_libraries)
+            run_at(consumer, test_sdk, env=env)
+
         # ---- 2. Relocated install tree template verification ----
         if ns.install_tree:
             inst = Path(ns.install_tree).resolve()

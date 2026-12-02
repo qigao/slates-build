@@ -46,8 +46,10 @@ static void map_sdk_dev_files(Module *m, const char *file,
 
 static void import_sdk(Project *p, Module *m, const char *file,
                        const Json *sdk, const char *remote_root) {
-  check_fields(sdk, file,
-               " name kind version os arch abi config public runtimeBins ");
+  check_fields(
+      sdk, file,
+      " name kind version os arch abi config public private runtimeBins "
+      " runtimeDeps dependencyVersions linkage ");
   if (!same(json_get_string(sdk, "kind"), "prebuilt") ||
       !same(json_get_string(sdk, "os"), m->tools->os) ||
       !same(json_get_string(sdk, "arch"), m->tools->arch) ||
@@ -62,10 +64,37 @@ static void import_sdk(Project *p, Module *m, const char *file,
                     .name = m->name,
                     .tools = m->tools};
   Usage usage = {0};
-  Strings deps = {0};
-  read_usage(p, &context, &usage, &deps, member(sdk, "public"), file);
-  if (deps.count)
-    failf("{}: SDK usage must be self-contained", file);
+  read_usage(p, &context, &usage, &m->public_deps, member(sdk, "public"), file);
+  const Json *private_usage = member(sdk, "private");
+  if (private_usage) {
+    check_fields(private_usage, file, " deps ");
+    read_strings(&m->private_deps, member(private_usage, "deps"), file);
+  }
+  read_strings(&m->runtime_deps, member(sdk, "runtimeDeps"), file);
+  m->sdk_name = optional_string(member(sdk, "name"), file);
+  m->sdk_version = optional_string(member(sdk, "version"), file);
+  const char *linkage = optional_string(member(sdk, "linkage"), file);
+  if (linkage && !same(linkage, "shared"))
+    failf("{}: unsupported SDK linkage '{}'", file, linkage);
+  m->sdk_shared = linkage != NULL;
+  m->dependency_versions = member(sdk, "dependencyVersions");
+  if (m->dependency_versions)
+    object(m->dependency_versions, file);
+  const Json *package_edges[] = {member(member(sdk, "public"), "deps"),
+                                 member(private_usage, "deps"),
+                                 member(sdk, "runtimeDeps")};
+  for (size_t i = 0; i < sizeof(package_edges) / sizeof(*package_edges); ++i) {
+    Strings names = {0};
+    read_strings(&names, package_edges[i], file);
+    for (size_t j = 0; j < names.count; ++j) {
+      const char *name = names.items[j];
+      const char *version =
+          optional_string(member(m->dependency_versions, name), file);
+      if (!identifier(name) || !version || !identifier(version))
+        failf("{}: SDK dependency {} must declare an exact version", file,
+              name);
+    }
+  }
   if (remote_root) {
     const Strings *paths[] = {&usage.includes, &usage.lib_dirs, &usage.libs};
     for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); ++i)

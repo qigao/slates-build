@@ -135,16 +135,11 @@ static void plan_mapping(const Graph *g, const Module *m, Json *entries,
   }
 }
 
-static void plan_module(const Graph *g, const Module *m,
-                        InstallComponent component, Json *entries,
-                        Strings *inputs, Strings *visited, Strings *metadata,
-                        const BuildTemplate *sdk_json,
-                        const BuildTemplate *sdk_pc) {
-  if (m->tools != &g->project->target || m->test_only)
-    return;
-  if (contains(visited, m->name))
-    return;
-  push(visited, m->name);
+static void plan_module_files(const Graph *g, const Module *m,
+                              InstallComponent component, Json *entries,
+                              Strings *inputs, Strings *metadata,
+                              const BuildTemplate *sdk_json,
+                              const BuildTemplate *sdk_pc) {
   if (component == INSTALL_RUNTIME) {
     if (m->kind == MODULE_EXECUTABLE || m->kind == MODULE_SHARED)
       plan_artifact(g, entries, inputs, m->artifact, NULL);
@@ -192,6 +187,22 @@ static void plan_module(const Graph *g, const Module *m,
     if (mapping->component == component && !mapping->directory_reference)
       plan_mapping(g, m, entries, inputs, mapping->from, mapping->to);
   }
+}
+
+static void plan_module(const Graph *g, const Module *m,
+                        InstallComponent component, Json *entries,
+                        Strings *inputs, Strings visited[2], bool linked,
+                        Strings *metadata, const BuildTemplate *sdk_json,
+                        const BuildTemplate *sdk_pc) {
+  if (m->tools != &g->project->target || m->test_only ||
+      (linked && m->sdk_name))
+    return;
+  if (contains(&visited[linked], m->name))
+    return;
+  if (!contains(&visited[!linked], m->name))
+    plan_module_files(g, m, component, entries, inputs, metadata, sdk_json,
+                      sdk_pc);
+  push(&visited[linked], m->name);
   const Strings *edges[] = {&m->public_deps, &m->private_deps,
                             &m->runtime_deps};
   size_t count = component != INSTALL_DEV                     ? 3
@@ -201,7 +212,7 @@ static void plan_module(const Graph *g, const Module *m,
   for (size_t j = 0; j < count; ++j)
     for (size_t i = 0; i < edges[j]->count; ++i)
       plan_module(g, find_module(g, edges[j]->items[i]), component, entries,
-                  inputs, visited, metadata, sdk_json, sdk_pc);
+                  inputs, visited, linked, metadata, sdk_json, sdk_pc);
 }
 
 static Json *plan_component(const Graph *g, InstallComponent component,
@@ -210,13 +221,28 @@ static Json *plan_component(const Graph *g, InstallComponent component,
                             const BuildTemplate *sdk_pc) {
   const Project *p = g->project;
   Json *entries = json_create_array();
-  Strings visited = {0};
+  Strings visited[2] = {0};
+  bool linked_exports = false;
+  if (!p->request->targets.count) {
+    for (size_t i = 0; i < g->count; ++i) {
+      const Module *m = g->modules[i];
+      if (m->selected && m->tools == &p->target && !m->test_only &&
+          m->export_package_deps) {
+        linked_exports = true;
+        break;
+      }
+    }
+  }
   for (size_t i = 0; i < g->count; ++i) {
     const Module *m = g->modules[i];
-    if (m->selected && (!p->request->targets.count ||
-                        contains(&p->request->targets, m->name)))
-      plan_module(g, m, component, entries, inputs, &visited, metadata,
-                  sdk_json, sdk_pc);
+    if (!m->selected || (linked_exports && m->sdk_name) ||
+        (p->request->targets.count && !contains(&p->request->targets, m->name)))
+      continue;
+    const bool linked = m->export_package_deps ||
+        (linked_exports && !m->export_target &&
+         (component != INSTALL_RUNTIME || m->kind != MODULE_EXECUTABLE));
+    plan_module(g, m, component, entries, inputs, visited, linked, metadata,
+                sdk_json, sdk_pc);
   }
   return entries;
 }
