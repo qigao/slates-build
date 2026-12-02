@@ -350,6 +350,57 @@ void link_modules(const Graph *g, const Module *m, Strings *order) {
     push(order, reverse.items[i - 1]);
 }
 
+static bool is_vcpkg_package(const Module *m) {
+  return m->package && same(json_get_string(m->package, "provider"), "vcpkg");
+}
+
+static void collect_public_ports(const Graph *g, const Module *m,
+                                 Strings *visited, Strings *ports) {
+  if (contains(visited, m->name))
+    return;
+  push(visited, m->name);
+  if (is_vcpkg_package(m))
+    unique(ports, m->name);
+  for (size_t i = 0; i < m->public_deps.count; ++i)
+    collect_public_ports(g, find_module(g, m->public_deps.items[i]), visited,
+                         ports);
+}
+
+static void prepare_vcpkg_exports(Graph *g) {
+  Project *p = g->project;
+  if (same(p->request->command, "_env"))
+    return;
+  Strings ports = {0}, public_seen = {0};
+  for (size_t i = 0; i < g->count; ++i) {
+    const Module *m = g->modules[i];
+    if (!m->selected || m->tools != &p->target || m->test_only)
+      continue;
+    if (is_vcpkg_package(m) && contains(&p->request->targets, m->name))
+      unique(&ports, m->name);
+    if (!m->export_target)
+      continue;
+    collect_public_ports(g, m, &public_seen, &ports);
+    if (m->kind == MODULE_SHARED)
+      continue;
+    // A static SDK carries its private link inputs as well as its public ones.
+    Strings dependencies = {0};
+    link_modules(g, m, &dependencies);
+    for (size_t j = 0; j < dependencies.count; ++j) {
+      const Module *dep = find_module(g, dependencies.items[j]);
+      if (is_vcpkg_package(dep) && (dep->public_usage.libs.count ||
+                                    dep->public_usage.lib_dirs.count ||
+                                    dep->private_usage.libs.count ||
+                                    dep->private_usage.lib_dirs.count))
+        unique(&ports, dep->name);
+    }
+  }
+  for (size_t i = 0; i < ports.count; ++i) {
+    Module *port = find_module(g, ports.items[i]);
+    port->export_target = true;
+    resolve_vcpkg_dev(p, port);
+  }
+}
+
 Graph load_graph(Project *p) {
   Graph g = {.project = p};
   load_artifact_names(&g);
@@ -387,6 +438,7 @@ Graph load_graph(Project *p) {
       }
     }
   } while (changed);
+  prepare_vcpkg_exports(&g);
   for (size_t i = 0; i < g.count; ++i) {
     Module *m = g.modules[i];
     if (!m->selected || !m->artifact)

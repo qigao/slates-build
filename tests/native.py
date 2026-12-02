@@ -445,6 +445,7 @@ def main() -> int:
         for port, files in (
             ("fixture-port", [lib_rel, nested_lib_rel, license_rel]),
             ("fixture-headers", [header_rel]),
+            ("fixture-private", ["include/unrelated.h"]),
         ):
             write_text(
                 tree / "vcpkg" / "info" / f"{port}_1.0_{triplet}.list",
@@ -467,12 +468,16 @@ def main() -> int:
                         "kind": "static",
                         "sources": {"files": ["a.c"]},
                         "public": {"deps": ["fixture_port"]},
+                        "private": {"deps": ["fixture_private"]},
                         "install": {},
                     },
                     "fixture_port": {
                         "kind": "external",
                         "package": {"provider": "vcpkg", "name": "fixture-port"},
-                        "install": {},
+                    },
+                    "fixture_private": {
+                        "kind": "external",
+                        "package": {"provider": "vcpkg", "name": "fixture-private"},
                     },
                     "vcpkg_app": {
                         "kind": "executable",
@@ -494,6 +499,7 @@ def main() -> int:
         assert (port_stage / "lib" / "fixture" / math_lib.name).is_file()
         assert (port_stage / "share" / "licenses" / "fixture-port" / "copyright").is_file()
         assert not (port_stage / "include" / "unrelated.h").exists()
+        assert not (port_stage / "share" / "slate" / "fixture_private").exists()
 
         # Consume exported SDK via a named provider.
         consumer = work / "sdk-consumer"

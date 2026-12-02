@@ -263,6 +263,7 @@ typedef struct {
   const char *bin;
   bool fallback;
   bool export_dev;
+  bool check_dev_files;
 } VcpkgLayout;
 
 static void list_usage(Module *m, Usage *usage, const char *list,
@@ -292,7 +293,7 @@ static void list_usage(Module *m, Usage *usage, const char *list,
                           ends(file, ".so") || ends(file, ".dylib"));
     const bool copyright = same(file, license);
     if (!is_file(file)) {
-      if (layout->export_dev && (header || library || copyright))
+      if (layout->check_dev_files && (header || library || copyright))
         failf("{}: vcpkg file list '{}' names missing SDK file '{}'", m->name,
               list, file);
       continue;
@@ -338,6 +339,30 @@ static void map_dev_directories(Module *m, const Usage *usage,
   }
 }
 
+static VcpkgLayout vcpkg_layout(const Project *p, const char *tree) {
+  const char *config = same(p->config, "debug") ? path(tree, "debug") : tree;
+  return (VcpkgLayout){
+      .root = tree,
+      .include = path(tree, "include"),
+      .lib = path(config, "lib"),
+      .bin = path(config, "bin"),
+  };
+}
+
+static void list_dependencies(Project *p, Module *m, const char *name,
+                              const VcpkgLayout *layout, Usage *usage) {
+  Settings index = {0};
+  Strings visited = {0}, order = {0};
+  read_status(p, layout->root, m->tools->triplet, &index);
+  package_order(&index, name, m->tools->triplet, &visited, &order);
+  for (size_t i = order.count - 1; i; --i) {
+    const char *port = order.items[i - 1];
+    const char *dependency = vcpkg_list(p, m, layout->root, port);
+    if (dependency)
+      list_usage(m, usage, dependency, layout, port);
+  }
+}
+
 void resolve_vcpkg(Project *p, Module *m, const Json *package) {
   check_fields(package, m->name, " provider name pc static ");
   const char *name = string(member(package, "name"), m->name);
@@ -350,27 +375,13 @@ void resolve_vcpkg(Project *p, Module *m, const Json *package) {
   const char *tree = vcpkg_tree(p, m, false);
   if (same(p->request->command, "_env"))
     return;
-  const char *config = same(p->config, "debug") ? path(tree, "debug") : tree;
   Usage usage = {0};
   const bool found = read_pc(p, m, &usage, tree, pc ? pc : name,
                              static_link && json_bool(static_link));
-  VcpkgLayout layout = {
-      .root = tree,
-      .include = path(tree, "include"),
-      .lib = path(config, "lib"),
-      .bin = path(config, "bin"),
-      .fallback = !found,
-      .export_dev = m->export_target,
-  };
-  // Explicit development mappings define the SDK contents for existing ports.
-  for (size_t i = 0; i < m->install_count; ++i)
-    if (m->install[i].component == INSTALL_DEV)
-      layout.export_dev = false;
+  VcpkgLayout layout = vcpkg_layout(p, tree);
+  layout.fallback = !found;
 
   const char *list = vcpkg_list(p, m, tree, name);
-  if (layout.export_dev && !list)
-    failf("{}: SDK export requires the vcpkg file list for '{}'", m->name,
-          name);
   if (list)
     list_usage(m, &usage, list, &layout, name);
   if (!found && (!list || pc))
@@ -380,17 +391,29 @@ void resolve_vcpkg(Project *p, Module *m, const Json *package) {
       !m->runtime_bins.count)
     failf("{}: vcpkg package '{}' has no files for {}/{}", m->name, name,
           m->tools->triplet, p->config);
-  Settings index = {0};
-  Strings visited = {0}, order = {0};
-  read_status(p, tree, m->tools->triplet, &index);
-  package_order(&index, name, m->tools->triplet, &visited, &order);
-  for (size_t i = order.count - 1; i; --i) {
-    const char *port = order.items[i - 1];
-    const char *dependency = vcpkg_list(p, m, tree, port);
-    if (dependency)
-      list_usage(m, &usage, dependency, &layout, port);
-  }
-  if (layout.export_dev)
-    map_dev_directories(m, &usage, &layout);
+  list_dependencies(p, m, name, &layout, &usage);
   merge_package_usage(&m->public_usage, &usage);
+}
+
+void resolve_vcpkg_dev(Project *p, Module *m) {
+  // Keep the SDK layout explicitly supplied by an existing project.
+  for (size_t i = 0; i < m->install_count; ++i)
+    if (m->install[i].component == INSTALL_DEV)
+      return;
+
+  const char *name = string(member(m->package, "name"), m->name);
+  const char *tree = vcpkg_tree(p, m, false);
+  VcpkgLayout layout = vcpkg_layout(p, tree);
+  layout.export_dev = true;
+  layout.check_dev_files = same(p->request->command, "_sdk");
+  const char *list = vcpkg_list(p, m, tree, name);
+  if (!list) {
+    if (layout.check_dev_files)
+      failf("{}: SDK export requires the vcpkg file list for '{}'", m->name,
+            name);
+    return;
+  }
+  list_usage(m, &m->public_usage, list, &layout, name);
+  list_dependencies(p, m, name, &layout, &m->public_usage);
+  map_dev_directories(m, &m->public_usage, &layout);
 }

@@ -549,11 +549,11 @@ Set `vcpkgRoot` and `vcpkgTriplet` on the matching platform candidate and
 make `pkgconf` available on the build host for .pc imports. Depend on this
 module through `public.deps` or `private.deps`. The provider selects the
 headers, libraries and runtime files for the active triplet and configuration.
-Set `"install": {}` on a vcpkg target you want to distribute in the SDK.
-Slate uses the installed file lists to stage that port's development files
-and copyright. Keep explicit `install.headers` for a custom installation
-layout. Use `public.libDirs` with `public.libs` when declaring explicit search
-directories. [Package provider grammar](grammar.md#package-providers).
+Slate stages the port's development files and copyright when exporting an SDK
+that needs its public usage or link inputs. A direct `slate install --target`
+selection can also export the port itself. Use explicit `install.headers` for
+a custom installation layout. Use `public.libDirs` with `public.libs` when
+declaring explicit search directories. [Package provider grammar](grammar.md#package-providers).
 
 ## Declare tasks and customize rules
 

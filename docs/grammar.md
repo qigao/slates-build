@@ -577,13 +577,14 @@ Without a corresponding .pc, the default lookup falls back to the port's
 listed headers and directly listed libraries. An explicit `pc` requires
 that metadata. Changes to installed metadata trigger Ninja regeneration.
 
-An `install` record on a vcpkg target enables SDK export. When the record
-supplies no development mappings, Slate uses the installed port file lists
-to copy headers, link files for the selected configuration, and the port's
-copyright file. Same-triplet dependencies use the same file selection.
+When an exported SDK exposes a vcpkg target's public usage or needs its link
+inputs, Slate exports the port's package metadata and stages its development
+files from the installed port file lists. Private header-only dependencies
+remain build inputs. Selecting a vcpkg target explicitly for installation
+exports it the same way. Same-triplet dependencies use the same file selection.
 Headers and link files preserve their paths under `include` and `lib`.
 Copyright files go to `share/licenses/<port>`. Explicit `install.headers`
-mappings supply the development layout when present.
+mappings supply a custom development layout when present.
 
 The `local` provider reads an installed `pkg.json`. Its `file` resolves from
 the declaring module. `salts` is a compatibility spelling for `local`.
