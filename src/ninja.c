@@ -604,6 +604,26 @@ static void check_link_abi(const Graph *g, const Module *m,
   }
 }
 
+static void runtime_closure(const Graph *g, const Module *m, Strings *visited,
+                            Strings *runtime, Strings *artifacts) {
+  if (contains(visited, m->name))
+    return;
+  push(visited, m->name);
+  if (m->artifact && m->kind == MODULE_SHARED) {
+    unique(runtime, m->artifact);
+    if (artifacts)
+      unique(artifacts, m->artifact);
+  }
+  for (size_t i = 0; i < m->runtime_bins.count; ++i)
+    unique(runtime, m->runtime_bins.items[i]);
+  const Strings *edges[] = {&m->public_deps, &m->private_deps,
+                            &m->runtime_deps};
+  for (size_t j = 0; j < 3; ++j)
+    for (size_t i = 0; i < edges[j]->count; ++i)
+      runtime_closure(g, find_module(g, edges[j]->items[i]), visited, runtime,
+                      artifacts);
+}
+
 static void link_module(NinjaEdges *edges, const Graph *g, const Module *m,
                         const BuildTemplate *templates) {
   const Toolchain *t = m->tools;
@@ -667,6 +687,7 @@ static void link_module(NinjaEdges *edges, const Graph *g, const Module *m,
     add_items(&args, &inputs);
     library_flags(g, m, &m->public_usage, &dirs, &args, &inputs);
     library_flags(g, m, &m->private_usage, &dirs, &args, &inputs);
+    Strings sdk_runtime = {0}, visited = {0};
     for (size_t i = 0; i < modules.count; ++i) {
       const Module *dep = find_module(g, modules.items[i]);
       const char *file = dep->import_lib ? dep->import_lib : dep->artifact;
@@ -677,6 +698,21 @@ static void link_module(NinjaEdges *edges, const Graph *g, const Module *m,
       library_flags(g, m, &dep->public_usage, &dirs, &args, &inputs);
       if (link_private(dep))
         library_flags(g, m, &dep->private_usage, &dirs, &args, &inputs);
+      if (same(t->os, "linux") && dep->sdk_shared)
+        runtime_closure(g, dep, &visited, &sdk_runtime, NULL);
+    }
+    /* ELF linkers resolve indirect SDK libraries at link time. Keep their
+       search paths out of the installed binary's runtime search path. */
+    Strings runtime_dirs = {0};
+    for (size_t i = 0; i < sdk_runtime.count; ++i) {
+      unique(&inputs, sdk_runtime.items[i]);
+      unique(&runtime_dirs, parent(sdk_runtime.items[i]));
+    }
+    for (size_t i = 0; i < runtime_dirs.count; ++i) {
+      push(&args, "-Xlinker");
+      push(&args, "-rpath-link");
+      push(&args, "-Xlinker");
+      push(&args, runtime_dirs.items[i]);
     }
   }
   if (m->import_lib)
@@ -738,25 +774,6 @@ static void task_edges(NinjaEdges *edges, const Graph *g) {
       mkdirs(parent(task->outputs.items[j]));
     invoke(edges, task->owner, &task->outputs, &inputs, &args);
   }
-}
-
-static void runtime_closure(const Graph *g, const Module *m, Strings *visited,
-                            Strings *runtime, Strings *artifacts) {
-  if (contains(visited, m->name))
-    return;
-  push(visited, m->name);
-  if (m->artifact && m->kind == MODULE_SHARED) {
-    unique(runtime, m->artifact);
-    unique(artifacts, m->artifact);
-  }
-  for (size_t i = 0; i < m->runtime_bins.count; ++i)
-    unique(runtime, m->runtime_bins.items[i]);
-  const Strings *edges[] = {&m->public_deps, &m->private_deps,
-                            &m->runtime_deps};
-  for (size_t j = 0; j < 3; ++j)
-    for (size_t i = 0; i < edges[j]->count; ++i)
-      runtime_closure(g, find_module(g, edges[j]->items[i]), visited, runtime,
-                      artifacts);
 }
 
 const char *module_alias(const Module *module) {

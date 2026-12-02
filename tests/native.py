@@ -698,7 +698,7 @@ def main() -> int:
         assert not (linked_stage / "include" / "shared_api.h").exists()
         for declared_runtime in pkg_data["runtimeBins"]:
             built_runtime = (moved_pkg.parent / declared_runtime).resolve()
-            assert not (linked_stage / built_runtime.relative_to(moved_sdk)).exists()
+            assert not (linked_stage / built_runtime.relative_to(moved_sdk.resolve())).exists()
         pc = (linked_stage / "lib" / "pkgconfig" / "adapter.pc").read_text(encoding="utf-8")
         assert f'Requires: shared = {pkg_data["version"]}\n' in pc
         write_json(app_manifest, {"name": "consumer_app", **consumer_app})
