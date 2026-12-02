@@ -1023,6 +1023,18 @@ const char *read_file(const char *name, size_t *length) {
   fs_buf_free(&buffer);
   return data;
 }
+static int make_directory(const char *name, int mode) {
+  if (!needs_utf8_filesystem(name))
+    return fs_mkdir(name, mode);
+  fs_root_t *directory;
+  int rc = fs_root_open(parent(name), &directory);
+  if (!rc) {
+    rc = fs_root_mkdir(directory, filename(name), mode);
+    fs_root_close(directory);
+  }
+  return rc;
+}
+
 void mkdirs(const char *name) {
   if (is_dir(name))
     return;
@@ -1030,17 +1042,7 @@ void mkdirs(const char *name) {
   if (same(name, base))
     failf("cannot locate directory root for '{}'", name);
   mkdirs(base);
-  int rc;
-  if (needs_utf8_filesystem(name)) {
-    fs_root_t *directory;
-    rc = fs_root_open(base, &directory);
-    if (!rc) {
-      rc = fs_root_mkdir(directory, filename(name), 0777);
-      fs_root_close(directory);
-    }
-  } else {
-    rc = fs_mkdir(name, 0777);
-  }
+  int rc = make_directory(name, 0777);
   if (rc && !is_dir(name))
     failf("cannot create directory '{}' ({})", name, rc);
 }
@@ -1101,18 +1103,23 @@ void remove_tree(const char *name) {
     failf("cannot remove '{}' ({})", name, rc);
 }
 
+int try_rename_path(const char *source, const char *destination) {
+#ifdef _WIN32
+  if (!MoveFileExW(wide(source), wide(destination), MOVEFILE_REPLACE_EXISTING))
+    return (int)GetLastError();
+  return 0;
+#else
+  return fs_rename(source, destination);
+#endif
+}
+
 void rename_path(const char *source, const char *destination) {
   if (!path_exists(source))
     failf("cannot move '{}': path does not exist", source);
   mkdirs(parent(destination));
-#ifdef _WIN32
-  if (!MoveFileExW(wide(source), wide(destination), MOVEFILE_REPLACE_EXISTING))
-    failf("cannot move '{}' to '{}' ({})", source, destination, GetLastError());
-#else
-  int rc = fs_rename(source, destination);
+  int rc = try_rename_path(source, destination);
   if (rc)
     failf("cannot move '{}' to '{}' ({})", source, destination, rc);
-#endif
 }
 
 void touch_file(const char *name) {
@@ -1262,6 +1269,15 @@ static const char *temporary_path(const char *name) {
 #else
   return format_string("{}.tmp.{}", name, (long)getpid());
 #endif
+}
+
+const char *make_temp_dir(const char *base) {
+  const char *temp = temporary_path(base);
+  mkdirs(parent(temp));
+  int rc = make_directory(temp, 0700);
+  if (rc)
+    failf("cannot create temporary directory '{}' ({})", temp, rc);
+  return temp;
 }
 
 void write_file(const char *name, const char *data, size_t length) {

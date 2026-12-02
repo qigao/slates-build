@@ -25,6 +25,11 @@ static const char *mapped_path(const Graph *g, const Module *m,
       if (map->component != INSTALL_DEV)
         continue;
       const char *from = map->from;
+      if (map->directory_reference) {
+        if (directory && same(from, source))
+          return map->to;
+        continue;
+      }
       const bool wildcard = strchr(from, '*') != NULL;
       const bool file = is_file(from) || producer(g, from);
       if (wildcard || file) {

@@ -823,7 +823,7 @@ static void sha256_final_hex(Sha256 *ctx, char out[65]) {
   out[64] = '\0';
 }
 
-static void sha256_file_hex(const char *file_path, char out[65]) {
+void sha256_file_hex(const char *file_path, char out[65]) {
   size_t len = 0;
   const char *data = read_file(file_path, &len);
   Sha256 ctx;

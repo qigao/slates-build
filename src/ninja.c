@@ -741,19 +741,22 @@ static void task_edges(NinjaEdges *edges, const Graph *g) {
 }
 
 static void runtime_closure(const Graph *g, const Module *m, Strings *visited,
-                            Strings *runtime) {
+                            Strings *runtime, Strings *artifacts) {
   if (contains(visited, m->name))
     return;
   push(visited, m->name);
-  if (m->artifact && m->kind == MODULE_SHARED)
+  if (m->artifact && m->kind == MODULE_SHARED) {
     unique(runtime, m->artifact);
+    unique(artifacts, m->artifact);
+  }
   for (size_t i = 0; i < m->runtime_bins.count; ++i)
     unique(runtime, m->runtime_bins.items[i]);
   const Strings *edges[] = {&m->public_deps, &m->private_deps,
                             &m->runtime_deps};
   for (size_t j = 0; j < 3; ++j)
     for (size_t i = 0; i < edges[j]->count; ++i)
-      runtime_closure(g, find_module(g, edges[j]->items[i]), visited, runtime);
+      runtime_closure(g, find_module(g, edges[j]->items[i]), visited, runtime,
+                      artifacts);
 }
 
 const char *module_alias(const Module *module) {
@@ -779,19 +782,18 @@ static void emit_aliases(NinjaEdges *edges, const Graph *g) {
         for (size_t k = 0; k < task->outputs.count; ++k)
           unique(&outputs, task->outputs.items[k]);
     }
-    Strings runtime = {0}, visited = {0};
+    Strings runtime = {0}, visited = {0}, artifacts = {0};
     if (m->kind == MODULE_EXECUTABLE || m->kind == MODULE_SHARED)
-      runtime_closure(g, m, &visited, &runtime);
+      runtime_closure(g, m, &visited, &runtime, &artifacts);
     for (size_t j = 0; j < runtime.count; ++j) {
       const char *source = runtime.items[j];
       if (same(source, m->artifact))
         continue;
-      const char *dir =
-          starts(parent(source), p->build_dir) && !same(m->tools->os, "windows")
-              ? parent(source)
-              : parent(m->artifact);
-      if (!inside(p->build_dir, source) && !same(m->tools->os, "windows"))
-        dir = path(p->build_dir, "lib");
+      const bool windows = same(m->tools->os, "windows");
+      // A cached SDK is under build_dir but its files are external inputs.
+      const char *dir = windows                        ? parent(m->artifact)
+                        : contains(&artifacts, source) ? parent(source)
+                                                       : path(p->build_dir, "lib");
       const char *destination = path(dir, filename(source));
       if (!same(destination, source)) {
         if (producer(g, destination))

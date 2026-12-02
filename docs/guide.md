@@ -128,9 +128,41 @@ Set `SDK_ROOT` in `.env` or the process environment. Headers, link libraries,
 and runtime files resolve relative to `pkg.json`. For a direct import from
 `<prefix>/share/slate/<target>/pkg.json`, a downstream SDK installation
 copies the package's headers and link inputs with their prefix-relative paths.
-The `salts` provider in a module or an SDK companion remains
-available for a local alias or additional usage requirements and install rules.
-[See the sample SDK](examples.md#export-and-consume-an-sdk)
+Use the `local` provider in a module to give the package a target alias or
+add usage requirements. Existing `provider: "salts"` declarations use the
+same local manifest format. [See the sample SDK](examples.md#export-and-consume-an-sdk)
+
+```json
+{
+  "kind": "external",
+  "package": {
+    "provider": "local",
+    "file": "${envPath:SDK_ROOT}/share/slate/mylib/pkg.json"
+  }
+}
+```
+
+The `remote` provider consumes the same producer manifest from a pinned
+archive. This example imports the Windows x64 LLVM-MinGW SaltsBase SDK.
+
+```json
+{
+  "kind": "external",
+  "package": {
+    "provider": "remote",
+    "url": "https://github.com/qigao/salts-base/releases/download/v0.1.15/salts-base-0.1.15-windows-llvm-mingw-x64.tar",
+    "sha256": "26b1ced391534c76c439f4d9e5f86cfcc415db42a83cfcd539313868b1320832",
+    "file": "share/slate/salts/pkg.json"
+  }
+}
+```
+
+Choose the asset and digest for the target platform, compiler ABI, and
+configuration in the module's variants. Slate requires `curl` on the build
+host when restoring a cache entry. It checks the digest before extraction.
+Later builds with the same build directory and digest use the cached SDK.
+Change the URL and digest together when upgrading. Select the previous
+pair to roll back to its verified SDK. [Package provider grammar](grammar.md#package-providers)
 
 ## Archive helpers
 
@@ -517,8 +549,11 @@ Set `vcpkgRoot` and `vcpkgTriplet` on the matching platform candidate and
 make `pkgconf` available on the build host for .pc imports. Depend on this
 module through `public.deps` or `private.deps`. The provider selects the
 headers, libraries and runtime files for the active triplet and configuration.
-Use `public.libDirs` with `public.libs` when declaring search directories
-without a provider. [Package provider grammar](grammar.md#package-providers).
+Slate stages the port's development files and copyright when exporting an SDK
+that needs its public usage or link inputs. A direct `slate install --target`
+selection can also export the port itself. Use explicit `install.headers` for
+a custom installation layout. Use `public.libDirs` with `public.libs` when
+declaring explicit search directories. [Package provider grammar](grammar.md#package-providers).
 
 ## Declare tasks and customize rules
 

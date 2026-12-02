@@ -14,6 +14,8 @@
       "module.c",
       "graph.c",
       "package.c",
+      "package_vcpkg.c",
+      "package_remote.c",
       "sdk.c",
       "ninja.c",
       "install.c",
@@ -178,7 +180,7 @@
     ],
     "defines": {
       "SLATE_NAME": "\"slate\"",
-      "SLATE_VERSION": "\"0.1.22\""
+      "SLATE_VERSION": "\"0.1.23\""
     },
     "deps": [
       "salts_core",

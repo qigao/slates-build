@@ -72,7 +72,13 @@ void add_install_mapping(Module *m, InstallComponent component,
           where, from);
   m->install = reserve(m->install, m->install_count + 1, &m->install_capacity,
                        sizeof(*m->install));
-  m->install[m->install_count++] = (InstallMapping){from, to, component};
+  m->install[m->install_count++] =
+      (InstallMapping){.from = from, .to = to, .component = component};
+}
+
+void add_sdk_directory(Module *m, const char *from, const char *to) {
+  add_install_mapping(m, INSTALL_DEV, from, to, m->manifest);
+  m->install[m->install_count - 1].directory_reference = true;
 }
 
 static bool same_path(const char *left, const char *right) {
@@ -183,7 +189,7 @@ static void plan_module(const Graph *g, const Module *m,
   }
   for (size_t i = 0; i < m->install_count; ++i) {
     const InstallMapping *mapping = &m->install[i];
-    if (mapping->component == component)
+    if (mapping->component == component && !mapping->directory_reference)
       plan_mapping(g, m, entries, inputs, mapping->from, mapping->to);
   }
   const Strings *edges[] = {&m->public_deps, &m->private_deps,
