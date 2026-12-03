@@ -4,12 +4,15 @@
 
 void merge_package_usage(Usage *target, const Usage *source) {
   const Strings *from[] = {&source->includes, &source->lib_dirs, &source->libs,
-                           &source->flags, &source->link_flags};
+                           &source->flags};
   Strings *to[] = {&target->includes, &target->lib_dirs, &target->libs,
-                   &target->flags, &target->link_flags};
+                   &target->flags};
   for (size_t i = 0; i < sizeof(from) / sizeof(*from); ++i)
     for (size_t j = 0; j < from[i]->count; ++j)
       unique(to[i], from[i]->items[j]);
+  // Link options may span multiple arguments, such as -framework <name>.
+  for (size_t i = 0; i < source->link_flags.count; ++i)
+    push(&target->link_flags, source->link_flags.items[i]);
   for (size_t i = 0; i < source->defines.count; ++i) {
     const Setting *value = &source->defines.items[i];
     if (!setting(&target->defines, value->name))
