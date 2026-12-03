@@ -280,8 +280,7 @@ Defines = map(String, String | null) ;
   manifest path is loaded once, including when listed in both fields.
 - `libraries` accepts paths to installed SDK `pkg.json` files and reusable
   module manifests. An SDK registers its `name` as a target and supplies its
-  public usage and runtime files through the same checks as the `salts`
-  provider. Paths support `${env:NAME}` and `${envPath:NAME}`. Relative paths
+  public usage and runtime files through the same checks as a `provider.path` import. Paths support `${env:NAME}` and `${envPath:NAME}`. Relative paths
   resolve from the declaring preset fragment and may point outside the project
   root. Lists from included fragments are combined. Slate loads each resolved
   manifest path once and rejects distinct manifests that declare the same
@@ -352,9 +351,10 @@ Groups = record {
 NamedTarget = (ModuleRecord without the "name" field)
               + record { "targets"?: Value; "forEach"?: Value; } ;
 
-ModuleRecord = record {
+ModuleRecord = ConfiguredTarget | SdkImport ;
+ConfiguredTarget = record {
   "$schema"?: String;
-  "kind": Kind;
+  "kind"?: Kind;
   "name"?: Identifier;
   "visibility"?: list(Visibility);
   "toolchainRole"?: "target" | "host";
@@ -367,7 +367,7 @@ ModuleRecord = record {
   "runtimeDeps"?: list(TargetName);
   "runtimeBins"?: list(Path);
   "install"?: InstallMappings;
-  "package"?: Package;
+  "provider"?: CustomProvider;
   "preTasks"?: list(Task);
   "test"?: Test;
   "testOnly"?: Boolean;
@@ -375,9 +375,17 @@ ModuleRecord = record {
   "outputPrefix"?: String;
 };
 
+SdkImport = record {
+  "$schema"?: String; "name"?: Identifier;
+  "visibility"?: list(Visibility); "toolchainRole"?: "target" | "host";
+  "testOnly"?: Boolean; "when"?: When;
+  "provider"?: PackageProvider;
+  "install"?: record {};
+  "variants"?: list(record { "when": When; "provider"?: PackageProvider; });
+};
+
 Kind = "executable" | "static" | "shared" | "cmeta_plugin"
-     | "header_only" | "prebuilt" | "external"
-     | "static_lib" | "shared_lib" | "prebuilt_lib" ;
+     | "header_only" | "static_lib" | "shared_lib" ;
 
 Sources = record {
   "files"?: list(Path); "exclude"?: list(Path); "objc"?: list(Path);
@@ -403,7 +411,7 @@ Variant = record {
   "ninjaRules"?: NinjaRules;
   "runtimeDeps"?: list(TargetName); "runtimeBins"?: list(Path);
   "install"?: InstallMappings;
-  "package"?: Package;
+  "provider"?: CustomProvider;
   "preTasks"?: list(Task);
 };
 
@@ -448,9 +456,8 @@ literal filename or local case-sensitive `*` pattern. Each literal in
 name is `t_foo`. Without a prefix, its name is `foo`.
 
 The canonical kinds are `executable`, `static`, `shared`, `cmeta_plugin`,
-`header_only`, `prebuilt`, and `external`. The compatibility aliases `static_lib`,
-`shared_lib`, and `prebuilt_lib` are equivalent to `static`, `shared`,
-and `prebuilt` respectively.
+and `header_only`. The aliases `static_lib` and `shared_lib` select
+static and shared libraries respectively. A provider target omits `kind`.
 
 Absent `visibility` or an entry of `*` grants access to all consumers.
 An empty list grants access to no other targets. Use target names to grant
@@ -461,7 +468,7 @@ Normal link and runtime dependencies stay within the same toolchain role.
 `when` matches every listed field. An array is an OR within that field.
 `native` matches any host-role module or a target-role module in a native
 build. Variants apply in list order. A source-producing kind needs a nonempty
-selected source list. `header_only` and `prebuilt` have no compiled sources.
+selected source list. Header-only and provider targets have no compiled sources.
 
 ### Installation mappings
 
@@ -515,13 +522,13 @@ drivers also accept Objective-C `.m` and selected `.c` files listed under
   Only `public.deps` re-export that compile usage transitively. A module's
   own public compile usage is exported with it.
 - Link traversal follows both kinds of dependency edges through `static`,
-  `header_only`, and `prebuilt`. Thus a static library's private dependencies
+  `header_only`, and provider targets. Thus a static library's private dependencies
   can reach the final link while their headers, macros, and flags remain
   private to the static library's compile.
 - At a `shared` dependency the traversal consumes that library's artifact
   or Windows import library and stops following its internal link edges.
   Each visited dependency contributes its own public library directories,
-  libraries and link flags. Static and prebuilt dependencies also contribute
+  libraries and link flags. Static and provider dependencies also contribute
   their private library directories, libraries and link flags.
   An executable or `cmeta_plugin` is rejected as a link dependency. Use
   `runtimeDeps` to make a dynamically loaded plugin available.
@@ -543,7 +550,7 @@ build-produced artifacts stay in their own directories and external
 runtime files are copied to `<buildDir>/lib`. Build `all` or a
 `module/…` alias to include the staging edges.
 
-### Prebuilt libraries
+### Explicit library usage
 
 Expose headers through `public.includeDirs` and put library files directly
 in `public.libs`. For a vcpkg package, use paths such as
@@ -557,60 +564,54 @@ GNU-style entries beginning with `-` are passed through.
 emit `-L` or `/LIBPATH:`, and existing matching files become Ninja inputs.
 `flags` supplies compiler arguments. `linkFlags` supplies linker arguments.
 
-### Package providers
+### SDK provider
 
 ```ebnf
-Package = VcpkgPackage | LocalPackage | RemotePackage ;
-VcpkgPackage = record {
-  "provider": "vcpkg"; "name": Identifier;
-  "pc"?: Identifier; "static"?: Boolean;
-};
-LocalPackage = record { "provider": ("local" | "salts"); "file": Path; };
-RemotePackage = record {
-  "provider": "remote"; "url": String; "sha256": String; "file": Path;
-};
+CustomProvider = record { "root": Path; }
+               | record { "root": "$vcpkg"; "port": Identifier;
+                          "pc"?: Identifier; "static"?: Boolean; };
+PackageProvider = record { "path": Path; }
+                | record { "url": String; "sha256": String; "file"?: Path; };
 ```
 
-`external` requires a package. `prebuilt` accepts a package or explicit
-usage. A matching variant can replace the package record. Module definitions
-override provider definitions with the same name, and usage lists combine.
+A build target declares a `kind`. An external library declares a provider
+on the target or in a matching variant. Choose one form per library.
 
-The vcpkg provider uses the selected role's `vcpkgRoot` and `vcpkgTriplet`.
-It queries `pkgconf` on the host with the active configuration's
-`lib/pkgconfig` directory and the triplet's `share/pkgconfig`. The search
-excludes the host pkg-config directories. `pc` overrides the .pc name
-when it differs from the vcpkg port, and `static` includes private pkg-config
-dependencies. The provider reads `vcpkg/info/*.list` for runtime files and
-PDBs and follows same-triplet dependencies recorded in `vcpkg/status`.
-Without a corresponding .pc, the default lookup falls back to the port's
-listed headers and directly listed libraries. An explicit `pc` requires
-that metadata. Changes to installed metadata trigger Ninja regeneration.
+- **Custom library**. Set `provider.root` to the SDK directory and declare
+  usage and runtime files in the target and its variants. Relative paths in
+  `public`, `private` and `runtimeBins` resolve from that root.
+- **Exported library**. Set `provider.path` to an exported package file,
+  or use a remote archive. The package supplies all usage and runtime files.
+  Import variants accept only `when` and `provider`. A variant can change
+  the package source but cannot switch the target to custom usage.
 
-When an exported SDK exposes a vcpkg target's public usage or needs its link
-inputs, Slate exports the port's package metadata and stages its development
-files from the installed port file lists. Private header-only dependencies
-remain build inputs. Selecting a vcpkg target explicitly for installation
-exports it the same way. Same-triplet dependencies use the same file selection.
-Headers and link files preserve their paths under `include` and `lib`.
-Copyright files go to `share/licenses/<port>`. Explicit `install.headers`
-mappings supply a custom development layout when present.
+A consumer may depend on both forms for different libraries. A custom
+library's identity is its target name. Importing a package whose exported
+`name` matches a custom target fails, even through a local alias.
+Relative provider paths resolve from the module manifest.
 
-The `local` provider reads an installed `pkg.json`. Its `file` resolves from
-the declaring module. `salts` is a compatibility spelling for `local`.
+A remote provider takes an HTTP(S) archive URL and its lowercase SHA-256 digest.
+Set `file` to the archive-relative manifest path when the archive contains
+multiple packages. Omit it for an archive with exactly one `pkg.json`.
+Set `"install": {}` on an import to re-export it under the target name.
+On a cache miss Slate downloads the archive with `curl` from PATH,
+verifies it with the same SHA-256 implementation as `slate fs sha256`,
+then extracts it with `slate fs unpack` (ZIP, tar or gzip-compressed tar).
+Slate caches verified packages in `$builddir/sdk-cache/<sha256>` for offline use.
 
-The `remote` provider restores a `.tar`, `.tar.gz`, or `.zip` archive over
-HTTP or HTTPS. The `url` supports module substitutions. `sha256` contains 64
-hex digits. `file` names the package manifest relative to the archive root.
-On a cache miss Slate uses the host's `curl`, verifies the archive digest and
-extracts the verified asset before publishing it under
-`$builddir/packages/<sha256>`. A cache hit uses the same verified extraction.
-Use a matching variant to select the URL and digest for each SDK profile.
+File and archive imports validate the selected OS, architecture and ABI,
+including debug versus release for MSVC.
 
-Both manifest providers resolve SDK usage paths relative to `pkg.json` and
-validate the target OS, architecture, Windows compiler ABI, and MSVC debug
-configuration. Paths in a remote manifest stay inside the restored archive.
-A manifest in `<prefix>/share/slate/<target>/pkg.json` supplies its
-prefix-relative development layout for downstream SDK installation.
+**Migrating existing projects.** Replace a target's `kind: "prebuilt"`
+or `kind: "prebuilt_lib"` with `provider.root` pointing at its SDK directory.
+Make its relative usage paths relative to that directory. For a former
+`package.provider: "salts"` target, move `package.file` to `provider.path`
+and remove the old kind and package object. The SDK reader accepts the legacy `kind: "prebuilt"`
+marker in exported package files. New exports omit it. For a vcpkg port,
+use `{"root":"$vcpkg","port":"<name>"}` in `provider`. Slate reads the
+installed port metadata for the active triplet and stages its development
+files when exporting a dependent SDK. Set `pc` to select a pkg-config
+module and `static` to request its static link flags.
 
 ### Merge precedence
 

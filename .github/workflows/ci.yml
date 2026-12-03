@@ -44,7 +44,7 @@ jobs:
             compiler: clang
     steps:
       - uses: actions/checkout@v4
-      - name: Restore pinned SDKs and bootstrap Slate
+      - name: Restore pinned SDKs
         shell: pwsh
         run: ./.github/restore-sdks.ps1 -Profile '${{ matrix.profile }}'
       - name: Prepare Linux llvm-ar
@@ -68,9 +68,12 @@ jobs:
         shell: pwsh
         run: |
           $selection = @('--platform', '${{ matrix.platform }}', '--preset', '${{ matrix.preset }}', '--compiler', '${{ matrix.compiler }}')
-          & $env:BOOTSTRAP_SLATE build @selection --build-dir out/ci-stage1
+          ninja
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $env:BOOTSTRAP_SLATE install @selection --build-dir out/ci-stage1 --components runtime --prefix out/ci-stage1-install
+          $bootstrap = if ($IsWindows) { "./out/bootstrap/bin/slate.exe" } else { "./out/bootstrap/bin/slate" }
+          & $bootstrap build @selection --build-dir out/ci-stage1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $bootstrap install @selection --build-dir out/ci-stage1 --components runtime --prefix out/ci-stage1-install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage-2 self-host build and install
         shell: pwsh

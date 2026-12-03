@@ -18,9 +18,15 @@ Download a CLI archive for your host from [GitHub Releases](https://github.com/q
 Extract it and put its `bin/` directory on `PATH`. Slate uses Ninja 1.10 or later
 and the compiler selected by your project's toolchain.
 
-Build Slate itself directly with Slate and Ninja. Slate CI pins **Slate 0.1.23** for bootstrapping, **SaltsBase 0.1.15**, **SaltsUtils 0.1.14**, and **CMeta 0.1.13**. Native CI verifies the SDK archives and bootstrap Slate, runs a two-stage self-host build and `tests/native.py`, and packages `.zip` or `.tar.gz` archives for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64. [Native CI](.github/workflows/ci.yml) · [Pinned inputs](.github/ci-inputs.json)
+Build Slate itself directly with Slate and Ninja. Slate CI pins **SaltsBase 0.1.15**, **SaltsUtils 0.1.14**, and **CMeta 0.1.13**. Native CI verifies the SDK archives, runs a two-stage self-host build and `tests/native.py`, and packages `.zip` or `.tar.gz` archives for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64. [Native CI](.github/workflows/ci.yml) · [Pinned inputs](.github/ci-inputs.json)
 
-Set `SALTS_BASE_ROOT`, `SALTS_UTILS_ROOT`, `CMETA_ROOT`, and (on Windows) `LLVM_MINGW_ROOT` in `.env` (see [`.env.example`](.env.example)), then build and install with Slate:
+To reproduce the CI SDK, extract the pinned CMeta, SaltsBase and SaltsUtils
+archives for your platform into one fresh prefix **in that order**. SaltsUtils
+supplies the Base and CMeta binaries used by its Jinja build. The three
+producers' manifests under `share/slate` then resolve shared runtime files to
+the same paths. Set `CMETA_ROOT`, `SALTS_BASE_ROOT` and `SALTS_UTILS_ROOT`
+to this prefix, and set `LLVM_MINGW_ROOT` on Windows. See [the sample
+environment](.env.example). Build and install with Slate using
 
 ```sh
 slate build --preset release
@@ -29,10 +35,12 @@ slate install --preset release --components runtime --prefix out/install
 
 On Windows with LLVM-MinGW, append `--compiler llvm-mingw` to both commands. For a build targeting a different architecture, pass `--platform` and provide SDKs built for that target.
 
-On a platform with no prebuilt `slate` binary, run the cold bootstrapper:
+For a cold build, run Ninja from the repository root. Have Python 3 available
+as `python3` on PATH. The bootstrap reads the project and SDK manifests, then
+Ninja compiles, links and stages the CLI in `out/bootstrap/bin`.
 
 ```sh
-python3 bootstrap.py
+ninja
 ```
 
 ## Generate a build
@@ -52,7 +60,7 @@ The [Slate Build extension](https://marketplace.visualstudio.com/items?itemName=
 adds a Slate icon to VS Code's Activity Bar and opens a target tree with Build,
 Test, and Run actions. A [VSIX download](https://github.com/qigao/slates-extension/releases/latest)
 is also available. Open the repository root in VS Code to browse both sample
-projects. The workspace uses the CLI built in `out/bootstrap`.
+projects. The workspace uses the CLI built in `out/bootstrap/bin`.
 The [OpenIDEA plugin](https://github.com/qigao/slates-openidea) uses the same
 workspace hierarchy and tree icons. Each project keeps its own **Targets**
 branch, preset, and command root. [Editor setup and run arguments](docs/editors.md).
@@ -156,9 +164,12 @@ List module directories in `slate.json` under `modules`. Slate loads `module.jso
 
 Use `--root` to select a `slate.json` project and `libraries` to share library manifests across projects. [Share a library manifest](docs/guide.md#share-a-library-manifest-across-projects)
 
-Use `"modules": ["third_party"]` in `slate.json` to load `third_party/module.json`. Target names are global within that project's graph. Reference a target named `fmt` as `"deps": ["fmt"]`. `slate graph` groups it under the `third_party` folder.
+Slate itself declares its upstream SDK files in `slate.json` under
+`libraries`. Its executable depends on the exported names, including
+`cmd_parser`, `mustache` and `jinja`. Both the cold bootstrap and the
+self-host build read headers, link inputs and runtime files from those SDKs.
 
-Library modules use `kind` values `static`, `shared`, and `prebuilt`.
+Build library modules with `kind: "static"` or `kind: "shared"`. Import installed or remote SDKs with a [provider](docs/grammar.md#sdk-provider).
 The original names ending in `_lib` are accepted as aliases.
 
 A platform's toolchain entry can set `vcpkgRoot` to an installed tree, using a literal path or `${env:NAME}`, alongside its `vcpkgTriplet`. Module paths can use `$vcpkg/include` for that triplet's headers and `$vcpkgConfig/lib` or `$vcpkgConfig/bin` for its libraries and DLLs. For `config: "debug"`, `$vcpkgConfig` resolves to the triplet's `debug` subdirectory.

@@ -1,144 +1,114 @@
 {
   "windows-llvm-mingw-x64": [
     {
+      "env": "CMETA_ROOT",
+      "marker": "share/slate/cmeta_cmeta/pkg.json",
+      "url": "https://github.com/qigao/cmeta/releases/download/v0.1.13/cmeta-0.1.13-windows-llvm-mingw-x64.tar",
+      "sha256": "18120f387b097ee65cb659634ece48e0bf7304bee5a842f45d8116f08d878c6b"
+    },
+    {
       "env": "SALTS_BASE_ROOT",
-      "marker": "include/core/platform.h",
+      "marker": "share/slate/salts/pkg.json",
       "url": "https://github.com/qigao/salts-base/releases/download/v0.1.15/salts-base-0.1.15-windows-llvm-mingw-x64.tar",
       "sha256": "26b1ced391534c76c439f4d9e5f86cfcc415db42a83cfcd539313868b1320832"
     },
     {
       "env": "SALTS_UTILS_ROOT",
-      "marker": "include/jinja/jinja_cmeta.h",
+      "marker": "share/slate/jinja/pkg.json",
       "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.14/salts-utils-0.1.14-windows-llvm-mingw-x64.tar",
       "sha256": "4591c6e6ac52b335b63cf0a3d2486a5de322ce937717eba6159dcbd4df90f2c3"
-    },
-    {
-      "env": "CMETA_ROOT",
-      "marker": "include/cmeta/cmeta.h",
-      "url": "https://github.com/qigao/cmeta/releases/download/v0.1.13/cmeta-0.1.13-windows-llvm-mingw-x64.tar",
-      "sha256": "18120f387b097ee65cb659634ece48e0bf7304bee5a842f45d8116f08d878c6b"
     },
     {
       "env": "CC",
       "marker": "bin/x86_64-w64-mingw32-clang.exe",
       "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/llvm-mingw-20261020-ucrt-x86_64.zip",
       "sha256": "fd5462b7f5d93b2ff981fcd3f9c7e427e47f3203c64ea91c27bcc444eebd74cd"
-    },
-    {
-      "env": "BOOTSTRAP_SLATE",
-      "marker": "bin/slate.exe",
-      "url": "https://github.com/qigao/slates-build/releases/download/v0.1.23/slate-0.1.23-windows-x64.zip",
-      "sha256": "8437c6c7cd42f5745613d161b41f82b26f4a60e1782755c6d6a036cb87d13400"
     }
   ],
   "windows-llvm-mingw-arm64": [
     {
+      "env": "CMETA_ROOT",
+      "marker": "share/slate/cmeta_cmeta/pkg.json",
+      "url": "https://github.com/qigao/cmeta/releases/download/v0.1.13/cmeta-0.1.13-windows-llvm-mingw-arm64.tar",
+      "sha256": "8a75b40657ad72892ce72e3dd18bda64dd5b8cf2851519ee29d1255b713e4d57"
+    },
+    {
       "env": "SALTS_BASE_ROOT",
-      "marker": "include/core/platform.h",
+      "marker": "share/slate/salts/pkg.json",
       "url": "https://github.com/qigao/salts-base/releases/download/v0.1.15/salts-base-0.1.15-windows-llvm-mingw-arm64.tar",
       "sha256": "af60ac63ae93265ab7dcb3dd8e6c1d687d19a3cd76cc7c7f317f8434b2dce022"
     },
     {
       "env": "SALTS_UTILS_ROOT",
-      "marker": "include/jinja/jinja_cmeta.h",
+      "marker": "share/slate/jinja/pkg.json",
       "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.14/salts-utils-0.1.14-windows-llvm-mingw-arm64.tar",
       "sha256": "75ce53f3533185175c1258f4f59c0bbd75963c4b063c0fcda8ac39b2ebbfb744"
-    },
-    {
-      "env": "CMETA_ROOT",
-      "marker": "include/cmeta/cmeta.h",
-      "url": "https://github.com/qigao/cmeta/releases/download/v0.1.13/cmeta-0.1.13-windows-llvm-mingw-arm64.tar",
-      "sha256": "8a75b40657ad72892ce72e3dd18bda64dd5b8cf2851519ee29d1255b713e4d57"
     },
     {
       "env": "CC",
       "marker": "bin/aarch64-w64-mingw32-clang.exe",
       "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/llvm-mingw-20261020-ucrt-aarch64.zip",
       "sha256": "8f24fedd0b75c674c6c83dec2d76a7ac31a690120212843a17e465ef49854f69"
-    },
-    {
-      "env": "BOOTSTRAP_SLATE",
-      "marker": "bin/slate.exe",
-      "url": "https://github.com/qigao/slates-build/releases/download/v0.1.23/slate-0.1.23-windows-x64.zip",
-      "sha256": "8437c6c7cd42f5745613d161b41f82b26f4a60e1782755c6d6a036cb87d13400"
     }
   ],
   "linux-clang-x64": [
     {
+      "env": "CMETA_ROOT",
+      "marker": "share/slate/cmeta_cmeta/pkg.json",
+      "url": "https://github.com/qigao/cmeta/releases/download/v0.1.13/cmeta-0.1.13-linux-clang-x64.tar",
+      "sha256": "776434d04ffd3a8887136f86e439590626c1ce6f4f1ce62d284163fc78f9bba1"
+    },
+    {
       "env": "SALTS_BASE_ROOT",
-      "marker": "include/core/platform.h",
+      "marker": "share/slate/salts/pkg.json",
       "url": "https://github.com/qigao/salts-base/releases/download/v0.1.15/salts-base-0.1.15-linux-clang-x64.tar",
       "sha256": "f85697dd6818a11163c5a8cca22ec7beb40d7f91e44dffcd90f57c0cb878022d"
     },
     {
       "env": "SALTS_UTILS_ROOT",
-      "marker": "include/jinja/jinja_cmeta.h",
+      "marker": "share/slate/jinja/pkg.json",
       "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.14/salts-utils-0.1.14-linux-clang-x64.tar",
       "sha256": "1ff79e8c0448e8f039ae9c103e703d5e8a556dead7fdfa9781557a86202137a3"
-    },
-    {
-      "env": "CMETA_ROOT",
-      "marker": "include/cmeta/cmeta.h",
-      "url": "https://github.com/qigao/cmeta/releases/download/v0.1.13/cmeta-0.1.13-linux-clang-x64.tar",
-      "sha256": "776434d04ffd3a8887136f86e439590626c1ce6f4f1ce62d284163fc78f9bba1"
-    },
-    {
-      "env": "BOOTSTRAP_SLATE",
-      "marker": "bin/slate",
-      "url": "https://github.com/qigao/slates-build/releases/download/v0.1.23/slate-0.1.23-linux-x64.tar.gz",
-      "sha256": "1addc32397427ae221c769f4fe958a585e33bab122b5076f0eee7788d6128099"
     }
   ],
   "linux-clang-arm64": [
     {
+      "env": "CMETA_ROOT",
+      "marker": "share/slate/cmeta_cmeta/pkg.json",
+      "url": "https://github.com/qigao/cmeta/releases/download/v0.1.13/cmeta-0.1.13-linux-clang-arm64.tar",
+      "sha256": "e629e209c7155b3b3a886fd03710273e2f156dc95141035f5b5efb9d115cc7dd"
+    },
+    {
       "env": "SALTS_BASE_ROOT",
-      "marker": "include/core/platform.h",
+      "marker": "share/slate/salts/pkg.json",
       "url": "https://github.com/qigao/salts-base/releases/download/v0.1.15/salts-base-0.1.15-linux-clang-arm64.tar",
       "sha256": "cfae6b856e69e142c265dc0af9cdf73985a0b650d7fbf86a21a064b5559d5d57"
     },
     {
       "env": "SALTS_UTILS_ROOT",
-      "marker": "include/jinja/jinja_cmeta.h",
+      "marker": "share/slate/jinja/pkg.json",
       "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.14/salts-utils-0.1.14-linux-clang-arm64.tar",
       "sha256": "88b0acb2a77b5e4a45932e35abaf349ff26b344790b3840e9e2f554d2db79aa5"
-    },
-    {
-      "env": "CMETA_ROOT",
-      "marker": "include/cmeta/cmeta.h",
-      "url": "https://github.com/qigao/cmeta/releases/download/v0.1.13/cmeta-0.1.13-linux-clang-arm64.tar",
-      "sha256": "e629e209c7155b3b3a886fd03710273e2f156dc95141035f5b5efb9d115cc7dd"
-    },
-    {
-      "env": "BOOTSTRAP_SLATE",
-      "marker": "bin/slate",
-      "url": "https://github.com/qigao/slates-build/releases/download/v0.1.23/slate-0.1.23-linux-arm64.tar.gz",
-      "sha256": "a6c0f3a4836c3a27446c92c58685ef3c89ece905dc849e0e7984adeb0163b900"
     }
   ],
   "macos-clang-arm64": [
     {
+      "env": "CMETA_ROOT",
+      "marker": "share/slate/cmeta_cmeta/pkg.json",
+      "url": "https://github.com/qigao/cmeta/releases/download/v0.1.13/cmeta-0.1.13-macos-clang-arm64.tar",
+      "sha256": "2a424e798713e4e21b31aea371bdc045b2ef9f16e2ab57d60ad3de9caba77abe"
+    },
+    {
       "env": "SALTS_BASE_ROOT",
-      "marker": "include/core/platform.h",
+      "marker": "share/slate/salts/pkg.json",
       "url": "https://github.com/qigao/salts-base/releases/download/v0.1.15/salts-base-0.1.15-macos-clang-arm64.tar",
       "sha256": "6e6520b4494f845d6a24e373e4d94dc6b3d8040a6b44e54a9e23d6935b9955cb"
     },
     {
       "env": "SALTS_UTILS_ROOT",
-      "marker": "include/jinja/jinja_cmeta.h",
+      "marker": "share/slate/jinja/pkg.json",
       "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.14/salts-utils-0.1.14-macos-clang-arm64.tar",
       "sha256": "be2697208aa96d486c9042f8dd9ee73c3f6057272c578fde5baee9c7b9423e0f"
-    },
-    {
-      "env": "CMETA_ROOT",
-      "marker": "include/cmeta/cmeta.h",
-      "url": "https://github.com/qigao/cmeta/releases/download/v0.1.13/cmeta-0.1.13-macos-clang-arm64.tar",
-      "sha256": "2a424e798713e4e21b31aea371bdc045b2ef9f16e2ab57d60ad3de9caba77abe"
-    },
-    {
-      "env": "BOOTSTRAP_SLATE",
-      "marker": "bin/slate",
-      "url": "https://github.com/qigao/slates-build/releases/download/v0.1.23/slate-0.1.23-macos-arm64.tar.gz",
-      "sha256": "37ddf4b79fa0c71f2fd6ad6ede72a3ac46eaae8d28cdffc9a71bbb6d6daf42d0"
     }
   ]
 }

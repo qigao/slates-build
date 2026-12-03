@@ -206,7 +206,7 @@ static void plan_module(const Graph *g, const Module *m,
   const Strings *edges[] = {&m->public_deps, &m->private_deps,
                             &m->runtime_deps};
   size_t count = component != INSTALL_DEV                     ? 3
-                 : (m->kind == MODULE_STATIC || m->kind == MODULE_PREBUILT ||
+                 : (m->kind == MODULE_STATIC || m->kind == MODULE_PROVIDER ||
                     m->kind == MODULE_HEADER_ONLY)            ? 2
                                                               : 1;
   for (size_t j = 0; j < count; ++j)

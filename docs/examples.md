@@ -89,7 +89,7 @@ metadata files.
 | File in `share/slate/stats/` | Role |
 | --- | --- |
 | `pkg.json` | Generated metadata with the version, platform, ABI, include directories, link inputs, and runtime files. |
-| `module.json` | The producer's [companion manifest](https://github.com/qigao/slates-build/blob/main/apps/stats/sdk/module.json), installed beside `pkg.json`. It declares `stats` as an external target and points `package.file` at `pkg.json`. |
+| `module.json` | The producer's [companion manifest](https://github.com/qigao/slates-build/blob/main/apps/stats/sdk/module.json), installed beside `pkg.json`. It declares `stats` as an external target and points `provider.path` at `pkg.json`. |
 
 <a id="use-the-sdk-from-another-project"></a>
 
@@ -119,8 +119,8 @@ The program calls `stats_mean()` with the values 2, 4, and 6 and prints
 ### Run from an editor
 
 In VS Code, open the repository root. The workspace points the Slate extension
-to the CLI in `out/bootstrap`. On Windows, the **CMake: configure and build Slate**
-task builds that CLI. On other platforms, use CMake with `-B out/bootstrap`.
+to the CLI in `out/bootstrap/bin`. Run the **Ninja: bootstrap Slate** task
+or run `ninja` from the repository root to build it.
 In OpenIDEA, configure the plugin to use Slate v0.1.15 or later.
 
 After installing the SDK, expand **apps → consumer** in the Slate sidebar.
@@ -128,3 +128,121 @@ The producer's targets stay under **apps → Targets**; the consumer has its
 own **Targets** branch and preset. Select the toolchain preset used to install
 the SDK, then click **Run** on the `stats-demo` target. This program needs no
 run arguments. [Workspace hierarchy and editor actions](editors.md).
+
+## Prepare a pinned archive
+
+Use `slate exec` to prepare inputs before configuring a compiler. This example
+uses Slate 0.1.21 and curl on `PATH`. It downloads Unicode 17.0.0, verifies the
+ZIP against a pinned SHA-256, and publishes one verified file. Add the
+`tools` entries to `slate.json` in your project root.
+
+```json
+{
+  "tools": {
+    "curl": {
+      "program": "curl",
+      "args": ["--fail", "--location", "--silent", "--show-error", "--remove-on-error"]
+    },
+    "prepare-unicode": {
+      "cwd": "$root/build/unicode-download",
+      "steps": [
+        {
+          "program": "slate",
+          "cwd": "$root",
+          "args": ["fs", "mkdir", "$root/build/unicode-download"]
+        },
+        {
+          "tool": "curl",
+          "args": ["--output", "UCD-17.0.0.zip", "https://www.unicode.org/Public/17.0.0/ucd/UCD.zip"]
+        },
+        {
+          "program": "slate",
+          "args": ["fs", "sha256", "--check", "--dir", ".", "$root/UCD-17.0.0.sha256"]
+        },
+        {
+          "program": "slate",
+          "args": ["fs", "unpack", "UCD-17.0.0.zip", "unpacked"]
+        },
+        {
+          "program": "slate",
+          "args": ["fs", "copy-if-different", "unpacked/UnicodeData.txt", "$root/build/unicode-inputs/UnicodeData.txt"]
+        }
+      ]
+    }
+  }
+}
+```
+
+Save the checksum alongside `slate.json` and run the workflow from that directory.
+
+```sh
+slate fs write UCD-17.0.0.sha256 "2066d1909b2ea93916ce092da1c0ee4808ea3ef8407c94b4f14f5b7eb263d28e *UCD-17.0.0.zip"
+slate exec prepare-unicode
+```
+
+The first step runs from the project root to create the workflow's working
+directory. `--dir .` tells SHA-256 verification to look for the ZIP in that
+working directory. A download or checksum failure stops the workflow before
+unpack. The last step writes `build/unicode-inputs/UnicodeData.txt` and preserves
+its timestamp when the content already matches.
+
+## Restore a versioned SDK
+
+A workflow can also compose Git with an existing SDK restore tool. This example
+uses the shared CLI from vcpkg-cache `v0.1.9`, which requires Python 3.12+ and
+curl. Point `VCPKG_CACHE_REPOSITORY_ROOT` to the matching tag checkout and set
+`VCPKG_CACHE_VERSION` without the `v` prefix. Set `VCPKG_TARGET_TRIPLET` to the
+name of the release descriptor under `slates/dependencies/`, without
+`.lock.json`. Set those variables in `.env` or the process environment. The
+release resolver reads `GH_TOKEN` or `GITHUB_TOKEN` from the calling environment.
+On Windows, use a short project path to leave room for nested SDK headers.
+[Shared restore CLI and release descriptor](https://github.com/qigao/vcpkg-cache/blob/v0.1.9/docs/restore-native-dependency.md#environment-selected-upstream-releases)
+
+```json
+{
+  "env": ["VCPKG_CACHE_REPOSITORY_ROOT", "VCPKG_CACHE_VERSION", "VCPKG_TARGET_TRIPLET"],
+  "tools": {
+    "cache-git": {
+      "program": "git",
+      "args": ["-C", "${envPath:VCPKG_CACHE_REPOSITORY_ROOT}", "--git-dir=.git", "--work-tree=."]
+    },
+    "cache-restore": {
+      "program": "python3",
+      "variants": [{ "when": { "os": "windows" }, "program": "python" }],
+      "env": { "VCPKG_CACHE_VERSION": "${env:VCPKG_CACHE_VERSION}" },
+      "args": ["${envPath:VCPKG_CACHE_REPOSITORY_ROOT}/scripts/restore-native-dependency.py"]
+    },
+    "vcpkg-sync": {
+      "steps": [
+        {
+          "tool": "cache-git",
+          "args": ["describe", "--tags", "--exact-match", "--match", "v${env:VCPKG_CACHE_VERSION}", "HEAD"]
+        },
+        { "tool": "cache-git", "args": ["diff", "--stat", "--exit-code", "HEAD", "--"] },
+        {
+          "tool": "cache-restore",
+          "args": [
+            "resolve-release", "$root/slates/dependencies/${env:VCPKG_TARGET_TRIPLET}.lock.json",
+            "--output-lock", "$root/build/dependencies/${env:VCPKG_TARGET_TRIPLET}-${env:VCPKG_CACHE_VERSION}.lock.json"
+          ]
+        },
+        {
+          "tool": "cache-restore",
+          "args": [
+            "locked", "$root/build/dependencies/${env:VCPKG_TARGET_TRIPLET}-${env:VCPKG_CACHE_VERSION}.lock.json",
+            "--destination", "$root/build/dependencies/${env:VCPKG_TARGET_TRIPLET}-${env:VCPKG_CACHE_VERSION}",
+            "--payload", "vcpkg_installed", "--reuse"
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+Run `slate exec vcpkg-sync`. Git checks the tag and tracked changes before the
+resolver contacts the release API. The `cache-restore` tool's `env` mapping
+passes the selected version to its child process, including when Slate reads it
+from `.env`. Use the `root` in
+`build/dependencies/<triplet>-<version>/receipt.json` to configure the platform
+SDK path.

@@ -364,8 +364,7 @@ static void list_dependencies(Project *p, Module *m, const char *name,
 }
 
 void resolve_vcpkg(Project *p, Module *m, const Json *package) {
-  check_fields(package, m->name, " provider name pc static ");
-  const char *name = string(member(package, "name"), m->name);
+  const char *name = string(member(package, "port"), m->name);
   const char *pc = optional_string(member(package, "pc"), m->name);
   const Json *static_link = member(package, "static");
   if (!identifier(name) || *name == '-' ||
@@ -401,7 +400,7 @@ void resolve_vcpkg_dev(Project *p, Module *m) {
     if (m->install[i].component == INSTALL_DEV)
       return;
 
-  const char *name = string(member(m->package, "name"), m->name);
+  const char *name = string(member(m->provider, "port"), m->name);
   const char *tree = vcpkg_tree(p, m, false);
   VcpkgLayout layout = vcpkg_layout(p, tree);
   layout.export_dev = true;

@@ -1,7 +1,3 @@
 {
-  "cmake.useCMakePresets": "never",
-  "cmake.generator": "Ninja",
-  "cmake.buildDirectory": "${workspaceFolder}/out/bootstrap",
-  "cmake.configureOnOpen": false,
-  "slate.executable": "${workspaceFolder}/out/bootstrap/slate"
+  "slate.executable": "${workspaceFolder}/out/bootstrap/bin/slate"
 }

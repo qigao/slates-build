@@ -12,7 +12,6 @@
   ],
   "defaultPreset": "release",
   "modules": [
-    "third_party",
     "src"
   ],
   "tools": {
@@ -63,5 +62,13 @@
       "toolchain": "msvc-win64",
       "vsDevCmd": "${envPath:VSDEVCMD_BAT}"
     }
-  }
+  },
+  "libraries": [
+    "${envPath:SALTS_BASE_ROOT}/share/slate/salts/pkg.json",
+    "${envPath:SALTS_BASE_ROOT}/share/slate/cmd_parser/pkg.json",
+    "${envPath:SALTS_BASE_ROOT}/share/slate/json_parser/pkg.json",
+    "${envPath:SALTS_UTILS_ROOT}/share/slate/mustache/pkg.json",
+    "${envPath:SALTS_UTILS_ROOT}/share/slate/jinja/pkg.json",
+    "${envPath:CMETA_ROOT}/share/slate/cmeta_cmeta/pkg.json"
+  ]
 }

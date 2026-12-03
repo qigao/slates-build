@@ -44,14 +44,24 @@ static void map_sdk_dev_files(Module *m, const char *file,
   }
 }
 
-static void import_sdk(Project *p, Module *m, const char *file,
+static void import_sdk(Graph *g, Module *m, const char *file,
                        const Json *sdk, const char *remote_root) {
+  Project *p = g->project;
   check_fields(
       sdk, file,
       " name kind version os arch abi config public private runtimeBins "
       " runtimeDeps dependencyVersions linkage ");
-  if (!same(json_get_string(sdk, "kind"), "prebuilt") ||
-      !same(json_get_string(sdk, "os"), m->tools->os) ||
+  const char *legacy = optional_string(member(sdk, "kind"), file);
+  if (legacy && !same(legacy, "prebuilt"))
+    failf("{}: invalid SDK metadata kind '{}'", file, legacy);
+  const char *name = string(member(sdk, "name"), file);
+  if (!identifier(name))
+    failf("{}: invalid exported SDK name '{}'", file, name);
+  const Module *custom = find_module(g, name);
+  if (custom && member(custom->provider, "root"))
+    failf("{}: library '{}' is both declared manually in '{}' and imported from '{}'",
+          m->name, name, custom->manifest, file);
+  if (!same(json_get_string(sdk, "os"), m->tools->os) ||
       !same(json_get_string(sdk, "arch"), m->tools->arch) ||
       !same(json_get_string(sdk, "abi"), package_abi(m->tools)) ||
       (m->tools->msvc && (same(p->config, "debug") !=
@@ -71,7 +81,7 @@ static void import_sdk(Project *p, Module *m, const char *file,
     read_strings(&m->private_deps, member(private_usage, "deps"), file);
   }
   read_strings(&m->runtime_deps, member(sdk, "runtimeDeps"), file);
-  m->sdk_name = optional_string(member(sdk, "name"), file);
+  m->sdk_name = name;
   m->sdk_version = optional_string(member(sdk, "version"), file);
   const char *linkage = optional_string(member(sdk, "linkage"), file);
   if (linkage && !same(linkage, "shared"))
@@ -126,26 +136,18 @@ const char *package_abi(const Toolchain *tools) {
                                      : "mingw";
 }
 
-void resolve_package(Project *p, Module *m) {
+void resolve_package(Graph *g, Module *m) {
   if (m->direct_sdk) {
-    import_sdk(p, m, m->manifest, m->data, NULL);
+    import_sdk(g, m, m->manifest, m->data, NULL);
     return;
   }
-  const Json *package = m->package;
-  const char *provider = string(member(package, "provider"), m->name);
-  if (same(provider, "vcpkg")) {
-    resolve_vcpkg(p, m, package);
+  if (member(m->provider, "port")) {
+    resolve_vcpkg(g->project, m, m->provider);
     return;
   }
-  const char *file;
-  const char *remote_root = NULL;
-  if (same(provider, "local") || same(provider, "salts")) {
-    check_fields(package, m->name, " provider file ");
-    file = module_path(p, m, string(member(package, "file"), m->name));
-  } else if (same(provider, "remote")) {
-    file = resolve_remote_package(p, m, package, &remote_root);
-  } else {
-    failf("{}: unknown package provider '{}'", m->name, provider);
-  }
-  import_sdk(p, m, file, load_json(file), remote_root);
+  const char *root = NULL;
+  const char *file = m->provider_path;
+  if (!file)
+    file = resolve_remote_package(g->project, m, m->provider, &root);
+  import_sdk(g, m, file, load_json(file), root);
 }

@@ -229,8 +229,9 @@ static void visit_module(Graph *g, Module *m, Strings *stack) {
   m->state = 1;
   m->selected = true;
   push(stack, m->name);
-  if (m->package || m->direct_sdk)
-    resolve_package(g->project, m);
+  if (m->kind == MODULE_PROVIDER &&
+      (!member(m->provider, "root") || member(m->provider, "port")))
+    resolve_package(g, m);
   m->sdk_runtime_bins = m->runtime_bins;
   m->declared_public_usage = m->public_usage;
   if (m->kind == MODULE_EXECUTABLE || m->kind == MODULE_SHARED) {
@@ -334,7 +335,7 @@ static void walk_link(const Graph *g, const Module *m, Strings *visited,
   push(visited, m->name);
   if (!(stop_at_package && m->sdk_name) && !m->sdk_shared &&
       (m->kind == MODULE_STATIC || m->kind == MODULE_HEADER_ONLY ||
-       m->kind == MODULE_PREBUILT)) {
+       m->kind == MODULE_PROVIDER)) {
     const Strings *edges[] = {&m->private_deps, &m->public_deps};
     for (size_t j = 0; j < 2; ++j)
       for (size_t i = edges[j]->count; i; --i)
@@ -361,7 +362,7 @@ void link_modules(const Graph *g, const Module *m, Strings *order) {
 }
 
 static bool is_vcpkg_package(const Module *m) {
-  return m->package && same(json_get_string(m->package, "provider"), "vcpkg");
+  return member(m->provider, "port") != NULL;
 }
 
 static void collect_public_ports(const Graph *g, const Module *m,
@@ -674,7 +675,8 @@ void print_graph_json(const Graph *g) {
     json_set(target, "taskInputs", graph_strings(&task_inputs));
     json_set(target, "taskOutputs", graph_strings(&task_outputs));
     json_set(target, "kind",
-             json_create_string(json_get_string(m->data, "kind")));
+             json_create_string(m->kind == MODULE_PROVIDER ? "provider" :
+                                json_get_string(m->data, "kind")));
     json_set(target, "runnable", json_create_bool(module_runnable(p, m)));
     json_set(target, "test",
              json_create_bool(m->test_name && (p->native || m->tools == &p->host)));

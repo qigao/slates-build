@@ -4,6 +4,8 @@
 /apps/dist/
 .build
 build/
+.codegraph/
+
 .env
 .env.*
 !.env.example

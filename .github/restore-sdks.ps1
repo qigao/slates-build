@@ -9,7 +9,10 @@ if (-not $lock.ContainsKey($Profile)) {
 $staging = Join-Path $env:RUNNER_TEMP 'slate-sdks'
 $curl = (Get-Command curl -CommandType Application | Select-Object -First 1).Source
 foreach ($asset in $lock[$Profile]) {
-    $destination = Join-Path $staging $asset.env
+    # Install CMeta, Base, then Utils into the same prefix. Utils ships its
+    # matching Base and CMeta binaries; their exported paths stay relative.
+    $directoryName = if ($asset.env -eq 'CC') { 'CC' } else { 'sdk' }
+    $destination = Join-Path $staging $directoryName
     New-Item -Path $destination -ItemType Directory -Force | Out-Null
     $archive = Join-Path $staging ([IO.Path]::GetFileName($asset.url))
     & $curl --fail --location --retry 3 --output $archive $asset.url
@@ -37,8 +40,6 @@ foreach ($asset in $lock[$Profile]) {
         Add-Content -LiteralPath $env:GITHUB_PATH -Value $binDir -Encoding utf8
         Add-Content -LiteralPath $env:GITHUB_ENV -Value "CC=$markerFull" -Encoding utf8
         Add-Content -LiteralPath $env:GITHUB_ENV -Value "LLVM_MINGW_ROOT=$rootDir" -Encoding utf8
-    } elseif ($asset.env -eq 'BOOTSTRAP_SLATE') {
-        Add-Content -LiteralPath $env:GITHUB_ENV -Value "BOOTSTRAP_SLATE=$markerFull" -Encoding utf8
     } else {
         Add-Content -LiteralPath $env:GITHUB_ENV -Value "$($asset.env)=$rootDir" -Encoding utf8
     }

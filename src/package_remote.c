@@ -23,6 +23,30 @@ static _Noreturn void restore_failed(const Module *m, const char *temp,
   failf("{}: {}", m->name, reason);
 }
 
+static void find_manifests(const char *directory, Strings *matches) {
+  Strings entries = {0};
+  list_dir(directory, &entries);
+  for (size_t i = 0; i < entries.count && matches->count < 2; ++i) {
+    const char *file = path(directory, entries.items[i]);
+    if (is_link(file))
+      continue;
+    if (is_dir(file))
+      find_manifests(file, matches);
+    else if (same(entries.items[i], "pkg.json") && is_file(file))
+      push(matches, file);
+  }
+}
+
+static const char *archive_manifest(const char *root, const char *relative) {
+  if (relative) {
+    const char *file = path(root, relative);
+    return is_file(file) ? file : NULL;
+  }
+  Strings matches = {0};
+  find_manifests(root, &matches);
+  return matches.count == 1 ? matches.items[0] : NULL;
+}
+
 static void restore_archive(Project *p, const Module *m, const char *url,
                             const char *digest, const char *root,
                             const char *relative) {
@@ -37,6 +61,8 @@ static void restore_archive(Project *p, const Module *m, const char *url,
                             "--silent",
                             "--show-error",
                             "--location",
+                            "--connect-timeout", "60",
+                            "--speed-time", "60", "--speed-limit", "1",
                             "--globoff",
                             "--proto",
                             "=http,https",
@@ -66,14 +92,15 @@ static void restore_archive(Project *p, const Module *m, const char *url,
   if (status)
     restore_failed(m, temp,
                    format_string("remote SDK extraction failed ({})", status));
-  if (!is_file(path(payload, relative)))
+  if (!archive_manifest(payload, relative))
     restore_failed(m, temp,
-                   format_string("remote SDK archive has no '{}'", relative));
+                   relative ? format_string("remote SDK archive has no '{}'", relative)
+                            : "SDK archive must contain exactly one pkg.json");
 
   // Only publish a complete, verified payload. A concurrent restore may have
   // already published the same digest in this build directory.
   int rc = try_rename_path(payload, root);
-  if (rc && (!is_dir(root) || is_link(root) || !is_file(path(root, relative))))
+  if (rc && (!is_dir(root) || is_link(root) || !archive_manifest(root, relative)))
     restore_failed(
         m, temp,
         format_string("cannot publish remote SDK '{}' ({})", root, rc));
@@ -82,22 +109,24 @@ static void restore_archive(Project *p, const Module *m, const char *url,
 
 const char *resolve_remote_package(Project *p, Module *m, const Json *package,
                                    const char **root) {
-  check_fields(package, m->name, " provider url sha256 file ");
   const char *digest = archive_digest(m, package);
   const char *url = module_text(p, m, string(member(package, "url"), m->name));
   if ((!starts(url, "https://") && !starts(url, "http://")) ||
       strpbrk(url, "\r\n"))
     failf("{}: remote package url must be an HTTP or HTTPS URL", m->name);
-  const char *relative = string(member(package, "file"), m->name);
-  if (!*relative || relative[0] == '/' || strpbrk(relative, "\\:*?[]\r\n"))
-    failf("{}: remote package file must be relative to the archive", m->name);
-  *root = path(path(p->build_dir, "packages"), digest);
-  const char *file = path(*root, relative);
-  if (!inside(*root, file) || same(*root, file))
-    failf("{}: remote package file must be relative to the archive", m->name);
+  const char *relative = optional_string(member(package, "file"), m->name);
+  *root = path(path(p->build_dir, "sdk-cache"), digest);
+  if (relative) {
+    if (!*relative || relative[0] == '/' || strpbrk(relative, "\\:*?[]\r\n") ||
+        !inside(*root, path(*root, relative)) || same(*root, path(*root, relative)))
+      failf("{}: remote package file must be relative to the archive", m->name);
+  }
   if (!path_exists(*root))
     restore_archive(p, m, url, digest, *root, relative);
-  if (!is_dir(*root) || is_link(*root) || !is_file(file))
-    failf("{}: remote SDK cache has no package file '{}'", m->name, file);
+  const char *file = is_dir(*root) && !is_link(*root)
+                         ? archive_manifest(*root, relative)
+                         : NULL;
+  if (!file)
+    failf("{}: missing or ambiguous manifest in SDK cache '{}'", m->name, *root);
   return file;
 }

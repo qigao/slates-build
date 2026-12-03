@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import functools
 import hashlib
+import http.server
 import json
 import os
 import platform
@@ -13,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import zipfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -389,7 +393,7 @@ def main() -> int:
         assert pkg_pc.is_file(), f"Missing {pkg_pc}"
         assert (stage / "share" / "slate" / "math" / "pkg.json").is_file()
         pkg_data = json.loads(pkg_json.read_text(encoding="utf-8"))
-        assert pkg_data["version"] == "1.2.3"
+        assert pkg_data["version"] == "1.2.3" and "kind" not in pkg_data
 
         install_fixture = work / "install-validation"
         write_json(install_fixture / "config" / "native.json", native_cfg)
@@ -406,6 +410,29 @@ def main() -> int:
         write_text(install_fixture / "lib" / "a.c", "int f(void) { return 1; }\n")
         install_module = install_fixture / "lib" / "module.json"
         library = {"name": "a", "kind": "static", "sources": {"files": ["a.c"]}}
+        for old_kind in ("prebuilt", "prebuilt_lib", "external"):
+            write_json(install_module, {"name": "a", "kind": old_kind})
+            run_at(install_fixture, [str(builder), "gen"], expect_fail="is not implemented")
+        for bad_provider, message in (
+            ({"path": ".", "url": "https://unused"}, "unsupported field 'url'"),
+            ({"root": ".", "path": "pkg.json"}, "unsupported field 'path'"),
+            ({"path": "."}, "requires an exported SDK file"),
+            ({"url": "https://unused"}, "requires url and sha256"),
+        ):
+            write_json(install_module, {"name": "a", "provider": bad_provider})
+            run_at(install_fixture, [str(builder), "gen"], expect_fail=message)
+        write_json(install_module, {**library, "provider": {"path": "."}})
+        run_at(install_fixture, [str(builder), "gen"], expect_fail="exactly one of kind or provider")
+        package = {"path": norm(pkg_json)}
+        for extra, error in (
+            ({"public": {"libs": ["x"]}}, "unsupported field 'public'"),
+            ({"variants": [{"when": {"os": "unused"}, "runtimeBins": []}]},
+             "unsupported field 'runtimeBins'"),
+            ({"variants": [{"when": {"os": "unused"}, "provider": {"root": "."}}]},
+             "cannot mix custom usage and SDK imports"),
+        ):
+            write_json(install_module, {"name": "a", "provider": package, **extra})
+            run_at(install_fixture, [str(builder), "gen"], expect_fail=error)
         for field, value in (("cmakeTarget", "Pkg::A"), ("exportTarget", True)):
             write_json(install_module, {**library, "install": {field: value}})
             run_at(
@@ -421,6 +448,8 @@ def main() -> int:
             expect_fail="SDK export has no install mapping",
         )
 
+        # Published SDKs from earlier producers include this metadata marker.
+        write_json(pkg_json, {**pkg_data, "kind": "prebuilt"})
         # Export a vcpkg port using its file lists, including an installed dependency.
         vcpkg_cfg = json.loads(json.dumps(native_cfg))
         vcpkg_cfg["platforms"]["native"]["toolchains"][1]["vcpkgRoot"] = "vcpkg-installed"
@@ -472,12 +501,10 @@ def main() -> int:
                         "install": {},
                     },
                     "fixture_port": {
-                        "kind": "external",
-                        "package": {"provider": "vcpkg", "name": "fixture-port"},
+                        "provider": {"root": "$vcpkg", "port": "fixture-port"},
                     },
                     "fixture_private": {
-                        "kind": "external",
-                        "package": {"provider": "vcpkg", "name": "fixture-private"},
+                        "provider": {"root": "$vcpkg", "port": "fixture-private"},
                     },
                     "vcpkg_app": {
                         "kind": "executable",
@@ -522,18 +549,83 @@ def main() -> int:
             "test": {"name": "consume.sdk"},
         }
         companion = {
-            "kind": "external",
             "name": "ext_shared",
-            "package": {"provider": "salts", "file": "pkg.json"},
+            "provider": {"path": "pkg.json"},
         }
         consumer_project["libraries"] = [norm(pkg_json.with_name("module.json"))]
         write_json(consumer / "slate.json", consumer_project)
         app_manifest = consumer / "app" / "module.json"
         write_json(app_manifest, {"name": "consumer_app", **consumer_app})
-        for provider in ("salts", "local"):
-            companion["package"]["provider"] = provider
-            write_json(pkg_json.with_name("module.json"), companion)
-            run_at(consumer, [str(builder), "test", "--target", "consumer_app"])
+        write_json(pkg_json.with_name("module.json"), companion)
+        run_at(consumer, [str(builder), "test", "--target", "consumer_app"])
+
+        # Manual and imported dependencies can coexist, including in one link.
+        manual = consumer / "manual.json"
+        write_json(manual, {"name": "manual_headers", "provider": {"root": "."},
+                            "public": {"defines": {"MANUAL_API": "1"}}})
+        consumer_project["libraries"].append(norm(manual))
+        write_json(consumer / "slate.json", consumer_project)
+        consumer_app["private"]["deps"].append("manual_headers")
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        main_source = consumer / "app" / "main.c"
+        original = main_source.read_text(encoding="utf-8")
+        write_text(main_source, "#ifndef MANUAL_API\n#error missing custom usage\n#endif\n" + original)
+        run_at(consumer, [str(builder), "test", "--target", "consumer_app"])
+
+        # The alias ext_shared still imports the producer's library named shared.
+        write_json(manual, {"name": pkg_data["name"], "provider": {"root": "."}})
+        consumer_app["private"]["deps"] = ["ext_shared"]
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        run_at(consumer, [str(builder), "gen", "--target", "consumer_app"],
+               expect_fail="both declared manually")
+        write_text(main_source, original)
+
+        # Consume a pinned remote SDK and regenerate from cache after the server stops.
+        archive = work / "remote-sdk.zip"
+        sdk_files = [p for p in stage.rglob("*") if p.is_file() and
+                     (p.name != "pkg.json" or p == pkg_json)]
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
+            for item in sdk_files:
+                output.write(item, item.relative_to(stage))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(work))
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/{archive.name}"
+                remote = consumer / "remote.json"
+                consumer_project["libraries"] = [norm(remote)]
+                write_json(consumer / "slate.json", consumer_project)
+
+                def set_remote(url, checksum):
+                    write_json(remote, {"name": "ext_shared", "provider": {"url": url, "sha256": checksum}})
+
+                set_remote(url, "0" * 64)
+                command = [str(builder), "test", "--target", "consumer_app", "--build-dir", "remote-build"]
+                run_at(consumer, command, expect_fail="SHA-256 mismatch")
+                cache = consumer / "remote-build" / "sdk-cache"
+                assert not list(cache.iterdir())
+                set_remote(url, digest)
+                probe = [str(builder), "graph", "--format", "json", "--build-dir", "remote-build"]
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                    results = [pool.submit(run_at, consumer, probe) for _ in range(3)]
+                    for result in results:
+                        assert json.loads(result.result().stdout)["targets"]
+                assert list(cache.iterdir()) == [cache / digest]
+                run_at(consumer, command)
+
+                tar_sdk = work / "remote-sdk.tar.gz"
+                with tarfile.open(tar_sdk, "w:gz") as output:
+                    for item in sdk_files:
+                        output.add(item, arcname=item.relative_to(stage))
+                tar_url = f"http://127.0.0.1:{server.server_port}/{tar_sdk.name}"
+                set_remote(tar_url, hashlib.sha256(tar_sdk.read_bytes()).hexdigest())
+                run_at(consumer, command)
+            finally:
+                server.shutdown()
+                thread.join()
+        run_at(consumer, command)
 
         # Load the same producer manifest without a wrapper after relocating the SDK.
         moved_sdk = work / "relocated SDK"
@@ -633,18 +725,17 @@ def main() -> int:
         write_json(sdk_fragment, {"libraries": []})
         consumer_app["private"]["deps"] = ["remote_adapter"]
         remote_package = {
-            "provider": "remote",
             "url": "",
             "sha256": "0" * 64,
             "file": "share/slate/adapter/pkg.json",
         }
-        remote_adapter = {"kind": "external", "package": remote_package, "install": {}}
+        remote_adapter = {"provider": remote_package, "install": {}}
         remote_app = {
             "name": "consumer_app",
             **consumer_app,
             "targets": {"remote_adapter": remote_adapter},
         }
-        remote_args = ["--build-dir", "remote-build"]
+        remote_args = ["--build-dir", "remote-reexport-build"]
         remote_test = [str(builder), "test", "--target", "consumer_app", *remote_args]
         remote_env = {**env, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
         handler = partial(SimpleHTTPRequestHandler, directory=work)
@@ -655,7 +746,7 @@ def main() -> int:
             try:
                 write_json(app_manifest, remote_app)
                 run_at(consumer, remote_test, env=remote_env, expect_fail="remote SDK SHA-256 mismatch")
-                cache = consumer / "remote-build" / "packages"
+                cache = consumer / "remote-reexport-build" / "sdk-cache"
                 assert not list(cache.iterdir()), "Failed download left a published SDK"
                 remote_package["sha256"] = digest
                 write_json(app_manifest, remote_app)

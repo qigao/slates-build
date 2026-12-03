@@ -255,7 +255,7 @@ void emit_sdk(const Graph *g, const Module *m, const BuildTemplate *json,
     }
     sdk_link_usage(g, m, &dep->public_usage, dirs, libs, link_flags, &pc_dirs,
                    &pc_libs);
-    if (dep->kind == MODULE_STATIC || dep->kind == MODULE_PREBUILT)
+    if (dep->kind == MODULE_STATIC || dep->kind == MODULE_PROVIDER)
       sdk_link_usage(g, m, &dep->private_usage, dirs, libs, link_flags,
                      &pc_dirs, &pc_libs);
   }

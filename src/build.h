@@ -150,7 +150,7 @@ typedef enum {
   MODULE_STATIC,
   MODULE_SHARED,
   MODULE_HEADER_ONLY,
-  MODULE_PREBUILT
+  MODULE_PROVIDER
 } ModuleKind;
 
 typedef struct {
@@ -193,7 +193,8 @@ struct Module {
   const char *test_directory;
   const char *cuda_compiler;
   const Json *data;
-  const Json *package;
+  const Json *provider;
+  const char *provider_path;
   const Json *dependency_versions;
   const char *sdk_name;
   const char *sdk_version;
@@ -325,6 +326,7 @@ const char *capture_program(const char *program, const char *const *args,
                             bool allow_nonzero, const char **out,
                             const char **err);
 const char *read_file(const char *path, size_t *length);
+FILE *open_binary_input(const char *path);
 void mkdirs(const char *path);
 void write_file(const char *path, const char *data, size_t length);
 int remove_file(const char *path);
@@ -333,7 +335,6 @@ void remove_tree(const char *path);
 int try_rename_path(const char *source, const char *destination);
 void rename_path(const char *source, const char *destination);
 const char *make_temp_dir(const char *base);
-void sha256_file_hex(const char *file, char out[65]);
 void touch_file(const char *path);
 void chmod_file(const char *path, int mode);
 int file_mode(const char *path);
@@ -354,6 +355,7 @@ typedef struct {
 } ResolvedTool;
 int run_env_command(int count, char **args);
 int run_fs_command(int count, char **args);
+void sha256_file_hex(const char *file_path, char out[65]);
 int run_fs_pack_command(int count, char **args);
 int run_fs_unpack_command(int count, char **args);
 int run_exec_command(int count, char **args);
@@ -386,7 +388,7 @@ void apply_style(const Project *project, const char *name, Settings *options,
 void print_project(const Project *project);
 Graph load_graph(Project *project);
 const char *vcpkg_tree(Project *project, const Module *module, bool config);
-void resolve_package(Project *project, Module *module);
+void resolve_package(Graph *graph, Module *module);
 const char *package_abi(const Toolchain *tools);
 Module *find_module(const Graph *graph, const char *name);
 Task *producer(const Graph *graph, const char *output);

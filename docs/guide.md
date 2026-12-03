@@ -12,8 +12,8 @@ options, use a build from source.
 
 Install Ninja and the ABI-matched SDKs listed in the
 [bootstrap README](https://github.com/qigao/slates-build#bootstrap). Download a
-published Slate CLI from GitHub Releases (or run `python3 bootstrap.py` on a
-new platform without a prebuilt binary), then build and install Slate with
+Slate CLI with SDK provider support (or run `ninja` from the checkout and use
+its binary in `out/bootstrap/bin`), then build and install Slate with
 Slate itself:
 
 ```sh
@@ -128,19 +128,9 @@ Set `SDK_ROOT` in `.env` or the process environment. Headers, link libraries,
 and runtime files resolve relative to `pkg.json`. For a direct import from
 `<prefix>/share/slate/<target>/pkg.json`, a downstream SDK installation
 copies the package's headers and link inputs with their prefix-relative paths.
-Use the `local` provider in a module to give the package a target alias or
-add usage requirements. Existing `provider: "salts"` declarations use the
-same local manifest format. [See the sample SDK](examples.md#export-and-consume-an-sdk)
-
-```json
-{
-  "kind": "external",
-  "package": {
-    "provider": "local",
-    "file": "${envPath:SDK_ROOT}/share/slate/mylib/pkg.json"
-  }
-}
-```
+A `provider.path` pointing at `pkg.json` in a module or an SDK companion remains
+available for a local alias.
+[See the sample SDK](examples.md#export-and-consume-an-sdk)
 
 For SDKs that ship on independent release cycles, set `install.packageDeps`
 to `true` on the producer's library target. Slate records the upstream
@@ -153,27 +143,6 @@ packages in `libraries`, or declares package providers under the original
 names. Slate fails configuration when a required name or version differs.
 The consumer toolchain supplies its configured runtime files.
 
-The `remote` provider consumes the same producer manifest from a pinned
-archive. This example imports the Windows x64 LLVM-MinGW SaltsBase SDK.
-
-```json
-{
-  "kind": "external",
-  "package": {
-    "provider": "remote",
-    "url": "https://github.com/qigao/salts-base/releases/download/v0.1.15/salts-base-0.1.15-windows-llvm-mingw-x64.tar",
-    "sha256": "26b1ced391534c76c439f4d9e5f86cfcc415db42a83cfcd539313868b1320832",
-    "file": "share/slate/salts/pkg.json"
-  }
-}
-```
-
-Choose the asset and digest for the target platform, compiler ABI, and
-configuration in the module's variants. Slate requires `curl` on the build
-host when restoring a cache entry. It checks the digest before extraction.
-Later builds with the same build directory and digest use the cached SDK.
-Change the URL and digest together when upgrading. Select the previous
-pair to roll back to its verified SDK. [Package provider grammar](grammar.md#package-providers)
 
 ## Archive helpers
 
@@ -185,6 +154,11 @@ slate fs pack -C dist my-sdk.tar.gz my-sdk
 slate fs pack -C dist my-sdk.zip my-sdk
 slate fs unpack --strip 1 my-sdk.tar.gz unpacked/
 ```
+
+Unpacking rejects entry paths that pass through a symbolic link. Relative
+link targets can start with `../` when they stay inside the destination.
+Parent components after a named directory in a link target are rejected
+because their meaning depends on how that directory resolves.
 
 ## Run Ninja subtools
 
@@ -547,24 +521,20 @@ manifest can also `include` other module manifests. Paths in each library
 manifest resolve from that file's directory. Slate adds the library targets
 to the current project and tracks the manifests for Ninja regeneration.
 
-## Use an installed vcpkg package
+## Import an SDK
 
 ```json
 {
-  "kind": "external",
-  "package": { "provider": "vcpkg", "name": "fmt", "static": true }
+  "name": "stats",
+  "provider": { "path": "../dist/share/slate/stats/pkg.json" }
 }
 ```
 
-Set `vcpkgRoot` and `vcpkgTriplet` on the matching platform candidate and
-make `pkgconf` available on the build host for .pc imports. Depend on this
-module through `public.deps` or `private.deps`. The provider selects the
-headers, libraries and runtime files for the active triplet and configuration.
-Slate stages the port's development files and copyright when exporting an SDK
-that needs its public usage or link inputs. A direct `slate install --target`
-selection can also export the port itself. Use explicit `install.headers` for
-a custom installation layout. Use `public.libDirs` with `public.libs` when
-declaring explicit search directories. [Package provider grammar](grammar.md#package-providers).
+To restore a remote SDK, replace `path` with `url` and `sha256` in the same
+object. Pin the checksum of the archive. Targets depend on `stats` through
+`public.deps` or `private.deps`. For a raw vcpkg installation, set
+`provider.root` to `$vcpkg` and declare the triplet's include paths,
+libraries and runtime files. [SDK provider grammar](grammar.md#sdk-provider)
 
 ## Declare tasks and customize rules
 
@@ -588,6 +558,10 @@ declaring explicit search directories. [Package provider grammar](grammar.md#pac
   (or list them with `slate exec --list`). `slate exec` loads only
   `slate.json`, its includes, and `.env` without loading modules or probing a
   compiler toolchain.
+- Run a `steps` workflow with `slate exec NAME`. Slate runs the steps in
+  order and stops at the first failure. Forwarded arguments after `--` are
+  available for single-command tools. Use declared environment keys to pass
+  inputs to a workflow. [Host-tool examples](examples.md#prepare-a-pinned-archive)
 - Standalone `slate env`, `slate fs`, `slate which`, `slate host`, and
   `slate clean [--all]` commands provide portable environment, filesystem
   (`mkdir`, `copy`, `copy-if-different`, `copy-dir`, `rm`, `mv`, `touch`,

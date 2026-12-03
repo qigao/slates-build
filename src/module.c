@@ -228,8 +228,9 @@ static bool matches(const Module *m, const Project *p, const Json *when) {
   return true;
 }
 
-static void apply_module_fields(Graph *g, Module *m, const Json *value,
-                                Strings *exclusions, const char *origin) {
+static void apply_module_fields(Graph *g, Module *m, const Module *usage_context,
+                                const Json *value, Strings *exclusions,
+                                const char *origin) {
   Project *p = g->project;
   const Json *sources = member(value, "sources");
   if (sources) {
@@ -238,13 +239,10 @@ static void apply_module_fields(Graph *g, Module *m, const Json *value,
     read_module_paths(p, m, exclusions, member(sources, "exclude"));
     read_module_paths(p, m, &m->objc_sources, member(sources, "objc"));
   }
-  read_usage(p, m, &m->public_usage, &m->public_deps, member(value, "public"),
-             origin);
-  read_usage(p, m, &m->private_usage, &m->private_deps, member(value, "private"),
-             origin);
-  const Json *package = member(value, "package");
-  if (package)
-    m->package = package;
+  read_usage(p, usage_context, &m->public_usage, &m->public_deps,
+             member(value, "public"), origin);
+  read_usage(p, usage_context, &m->private_usage, &m->private_deps,
+             member(value, "private"), origin);
   overlay(&m->options, member(value, "options"), origin);
   const Json *rules = member(value, "ninjaRules");
   if (rules) {
@@ -260,7 +258,7 @@ static void apply_module_fields(Graph *g, Module *m, const Json *value,
     }
   }
   read_strings(&m->runtime_deps, member(value, "runtimeDeps"), origin);
-  read_module_paths(p, m, &m->runtime_bins, member(value, "runtimeBins"));
+  read_module_paths(p, usage_context, &m->runtime_bins, member(value, "runtimeBins"));
   const Json *install = member(value, "install");
   if (install) {
     const char *where = format_string("{}.install", origin);
@@ -310,9 +308,6 @@ static ModuleKind kind(const char *name, const char *label) {
     return MODULE_SHARED;
   if (same(name, "header_only"))
     return MODULE_HEADER_ONLY;
-  if (same(name, "prebuilt") || same(name, "prebuilt_lib") ||
-      same(name, "external"))
-    return MODULE_PREBUILT;
   failf("{}: module kind '{}' is not implemented", label, name);
 }
 
@@ -365,6 +360,56 @@ static void append_module(Graph *g, Module *m) {
   g->modules[g->count++] = m;
 }
 
+static void check_provider_forms(const Json *data, const char *name) {
+  const Json *variants = member(data, "variants");
+  if (variants)
+    array(variants, name);
+  const size_t count = variants ? json_array_size(variants) : 0;
+  const Json *first = NULL;
+  for (size_t i = 0; i <= count; ++i) {
+    const Json *layer = i ? json_array_get(variants, i - 1) : data;
+    const Json *provider = member(layer, "provider");
+    if (!provider)
+      continue;
+    if (member(data, "kind"))
+      failf("{}: specify exactly one of kind or provider", name);
+    const char *origin = i ? format_string("{}.variants[{}].provider", name, i - 1)
+                           : format_string("{}.provider", name);
+    const Json *root = member(provider, "root");
+    const Json *path_value = member(provider, "path");
+    if (root || path_value) {
+      if (root && member(provider, "port")) {
+        check_fields(provider, origin, " root port pc static ");
+        if (!same(string(root, origin), "$vcpkg"))
+          failf("{}: port requires the $vcpkg root", origin);
+      } else {
+        check_fields(provider, origin, root ? " root " : " path ");
+      }
+      if (!*string(root ? root : path_value, origin))
+        failf("{}: expected a nonempty path", origin);
+    } else {
+      check_fields(provider, origin, " url sha256 file ");
+      if (!member(provider, "url") || !member(provider, "sha256"))
+        failf("{}: remote provider requires url and sha256", origin);
+      string(member(provider, "url"), origin);
+      string(member(provider, "sha256"), origin);
+    }
+    if (first && (member(first, "root") != NULL) != (root != NULL))
+      failf("{}: one library cannot mix custom usage and SDK imports", name);
+    first = provider;
+  }
+  if (!first || member(first, "root"))
+    return;
+  check_fields(data, name,
+               " $schema include modules targets forEach name visibility "
+               "toolchainRole testOnly when variants provider install ");
+  if (member(data, "install"))
+    check_fields(member(data, "install"), name, " ");
+  for (size_t i = 0; i < count; ++i)
+    check_fields(json_array_get(variants, i), format_string("{}.variants[{}]", name, i),
+                 " when provider ");
+}
+
 static void add_module(Graph *g, Settings *declared, const char *file,
                        const char *default_name, const Json *data,
                        const char *matched_source, bool direct) {
@@ -372,12 +417,13 @@ static void add_module(Graph *g, Settings *declared, const char *file,
       data, file,
       " $schema include modules name kind visibility toolchainRole extends sources "
       "private public options variants runtimeDeps runtimeBins preTasks targets test "
-      "outputPrefix forEach when testOnly ninjaRules install package ");
+      "outputPrefix forEach when testOnly ninjaRules install provider ");
   if (!direct && (member(data, "name") || member(data, "include") ||
                   member(data, "modules")))
     failf("{}: name, include and modules belong at the top level of the manifest",
           file);
   const char *name = declare_target(declared, file, data, default_name);
+  check_provider_forms(data, name);
   Project *p = g->project;
   const Json *test_only = member(data, "testOnly");
   if (test_only && json_type(test_only) != JSON_BOOL)
@@ -392,8 +438,8 @@ static void add_module(Graph *g, Settings *declared, const char *file,
   m->data = data;
   m->export_version = p->version;
   m->test_only = test_only ? json_bool(test_only) : member(data, "test") != NULL;
-  const char *type = string(member(data, "kind"), name);
-  m->kind = kind(type, name);
+  const char *type = optional_string(member(data, "kind"), name);
+  m->kind = type ? kind(type, name) : MODULE_PROVIDER;
   const char *prefix = optional_string(member(data, "outputPrefix"), name);
   if (prefix && (m->kind != MODULE_SHARED || (*prefix && !identifier(prefix))))
     failf("{}: outputPrefix requires a shared library and a valid filename "
@@ -487,8 +533,10 @@ static void add_module(Graph *g, Settings *declared, const char *file,
                 &stack);
   for (size_t i = 0; i < styles.count; ++i)
     apply_style(p, styles.items[i], &m->options, &m->compile_usage, &stack);
-  apply_module_fields(g, m, data, &exclusions, name);
   const Json *variants = member(data, "variants");
+  Settings layers = {0};
+  put(&layers, name, data, name);
+  const Json *provider = member(data, "provider");
   if (variants) {
     array(variants, name);
     for (size_t i = 0; i < json_array_size(variants); ++i) {
@@ -496,16 +544,35 @@ static void add_module(Graph *g, Settings *declared, const char *file,
       const char *origin = format_string("{}.variants[{}]", name, i);
       check_fields(variant, origin,
                    " when sources public private options runtimeDeps "
-                   "runtimeBins preTasks ninjaRules install package ");
-      if (matches(m, p, member(variant, "when")))
-        apply_module_fields(g, m, variant, &exclusions, origin);
+                   "runtimeBins preTasks ninjaRules install provider ");
+      if (matches(m, p, member(variant, "when"))) {
+        put(&layers, origin, variant, origin);
+        if (member(variant, "provider"))
+          provider = member(variant, "provider");
+      }
     }
   }
+  if ((type != NULL) == (provider != NULL))
+    failf("{}: specify exactly one of kind or provider", name);
+  m->provider = provider;
+  Module usage_context = *m;
+  if (provider) {
+    const char *root = optional_string(member(provider, "root"), name);
+    const char *local = optional_string(member(provider, "path"), name);
+    if (root) {
+      usage_context.directory = module_path(p, m, root);
+      if (!is_dir(usage_context.directory))
+        failf("{}: provider.root requires an SDK directory: '{}'", name, usage_context.directory);
+    } else if (local) {
+      m->provider_path = module_path(p, m, local);
+      if (is_dir(m->provider_path))
+        failf("{}: provider.path requires an exported SDK file: '{}'", name, m->provider_path);
+    }
+  }
+  for (size_t i = 0; i < layers.count; ++i)
+    apply_module_fields(g, m, &usage_context, layers.items[i].value,
+                        &exclusions, layers.items[i].origin);
   m->declared_public_includes = m->public_usage.includes;
-  if ((m->package && m->kind != MODULE_PREBUILT) ||
-      (!m->package && same(type, "external")))
-    failf("{}: external requires a package; package requires external or prebuilt",
-          m->name);
   if (m->export_target && (same(name, ".") || same(name, "..")))
     failf("{}: invalid SDK export name '{}'", m->name, name);
   size_t used = 0;
@@ -670,7 +737,7 @@ void load_modules(Graph *g) {
       m->directory = parent(file);
       m->manifest = file;
       m->data = data;
-      m->kind = MODULE_PREBUILT;
+      m->kind = MODULE_PROVIDER;
       m->tools = &p->target;
       m->direct_sdk = true;
       append_module(g, m);
@@ -678,7 +745,7 @@ void load_modules(Graph *g) {
     }
     const Json *targets = member(data, "targets");
     const Json *for_each = member(data, "forEach");
-    if (member(data, "kind"))
+    if (member(data, "kind") || member(data, "provider") || member(data, "variants"))
       add_module(g, &declared, file, filename(parent(file)), data, NULL, true);
     else
       check_fields(data, file, " $schema include modules targets forEach ");
