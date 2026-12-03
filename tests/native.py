@@ -18,7 +18,10 @@ import tarfile
 import tempfile
 import threading
 import zipfile
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 
 def norm(p: Path | str) -> str:
@@ -283,6 +286,23 @@ def main() -> int:
             },
         )
 
+        write_text(work / "apps" / "test" / "tool-runtime.txt", "1")
+        write_text(
+            work / "apps" / "test" / "runtime_check_tool.c",
+            '#include <stdio.h>\n'
+            'int main(int argc, char **argv) {\n'
+            '  if (argc != 3) return 1;\n'
+            '  FILE *input = fopen(argv[1], "rb");\n'
+            '  if (!input) return 1;\n'
+            '  int value = fgetc(input);\n'
+            "  if (fclose(input) || value != '1') return 1;\n"
+            '  FILE *output = fopen(argv[2], "wb");\n'
+            '  if (!output) return 1;\n'
+            '  int result = fputc(value, output);\n'
+            '  return fclose(output) || result == EOF;\n'
+            '}\n',
+        )
+        runtime_dir = "host/bin" if host_os == "windows" else "lib"
         write_text(
             work / "apps" / "test" / "main.cpp",
             '#include "shared_api.h"\n'
@@ -303,6 +323,25 @@ def main() -> int:
                 "kind": "executable",
                 "sources": {"files": ["main.cpp"]},
                 "private": {"deps": ["shared"]},
+                "preTasks": [
+                    {
+                        "name": "check_tool_runtime",
+                        "tool": "runtime_check_tool",
+                        "args": [
+                            f"{runtime_dir}/tool-runtime.txt",
+                            "gen/tool-runtime.checked",
+                        ],
+                        "outputs": ["$builddir/gen/tool-runtime.checked"],
+                    }
+                ],
+                "targets": {
+                    "runtime_check_tool": {
+                        "kind": "executable",
+                        "toolchainRole": "host",
+                        "sources": {"files": ["runtime_check_tool.c"]},
+                        "runtimeBins": ["tool-runtime.txt"],
+                    }
+                },
                 "test": {
                     "name": "fixture.cpp",
                     "environment": ["SLATE_LOCAL_ENV=literal;with=separators"],
@@ -411,7 +450,85 @@ def main() -> int:
 
         # Published SDKs from earlier producers include this metadata marker.
         write_json(pkg_json, {**pkg_data, "kind": "prebuilt"})
-        # Consume an exported SDK through a local provider alias.
+        # Export a vcpkg port using its file lists, including an installed dependency.
+        vcpkg_cfg = json.loads(json.dumps(native_cfg))
+        vcpkg_cfg["platforms"]["native"]["toolchains"][1]["vcpkgRoot"] = "vcpkg-installed"
+        write_json(install_fixture / "config" / "native.json", vcpkg_cfg)
+        tree = install_fixture / "vcpkg-installed"
+        triplet = "fixture-triplet"
+        math_pkg = stage / "share" / "slate" / "math" / "pkg.json"
+        math_lib = (math_pkg.parent / json.loads(math_pkg.read_text(encoding="utf-8"))["public"]["libs"][0]).resolve()
+        lib_rel = f"debug/lib/{math_lib.name}"
+        lib = tree / triplet / lib_rel
+        lib.parent.mkdir(parents=True)
+        shutil.copyfile(math_lib, lib)
+        nested_lib_rel = f"debug/lib/fixture/{math_lib.name}"
+        nested_lib = tree / triplet / nested_lib_rel
+        nested_lib.parent.mkdir()
+        shutil.copyfile(math_lib, nested_lib)
+        header_rel = "include/fixture/math_api.h"
+        write_text(tree / triplet / header_rel, "int math_add(int, int);\n")
+        write_text(tree / triplet / "include" / "unrelated.h", "#error unrelated port\n")
+        license_rel = "share/fixture-port/copyright"
+        write_text(tree / triplet / license_rel, "Fixture license\n")
+        for port, files in (
+            ("fixture-port", [lib_rel, nested_lib_rel, license_rel]),
+            ("fixture-headers", [header_rel]),
+            ("fixture-private", ["include/unrelated.h"]),
+        ):
+            write_text(
+                tree / "vcpkg" / "info" / f"{port}_1.0_{triplet}.list",
+                "".join(f"{triplet}/{name}\n" for name in files),
+            )
+        write_text(
+            tree / "vcpkg" / "status",
+            f"Package: fixture-port\nArchitecture: {triplet}\n"
+            "Depends: fixture-headers\nStatus: install ok installed\n",
+        )
+        write_text(install_fixture / "lib" / "a.c", '#include <fixture/math_api.h>\n'
+                   "int f(void) { return math_add(12, 12); }\n")
+        write_text(install_fixture / "lib" / "main.c",
+                   "int f(void);\nint main(void) { return f() != 34; }\n")
+        write_json(
+            install_module,
+            {
+                "targets": {
+                    "a": {
+                        "kind": "static",
+                        "sources": {"files": ["a.c"]},
+                        "public": {"deps": ["fixture_port"]},
+                        "private": {"deps": ["fixture_private"]},
+                        "install": {},
+                    },
+                    "fixture_port": {
+                        "provider": {"root": "$vcpkg", "port": "fixture-port"},
+                    },
+                    "fixture_private": {
+                        "provider": {"root": "$vcpkg", "port": "fixture-private"},
+                    },
+                    "vcpkg_app": {
+                        "kind": "executable",
+                        "sources": {"files": ["main.c"]},
+                        "private": {"deps": ["a"]},
+                    },
+                },
+            },
+        )
+        run_at(install_fixture, [str(builder), "run", "--target", "vcpkg_app"])
+        port_stage = work / "vcpkg-stage"
+        run_at(install_fixture, [str(builder), "install", "--target", "a", "--prefix", norm(port_stage)])
+        port_manifest = port_stage / "share" / "slate" / "fixture_port" / "pkg.json"
+        port_usage = json.loads(port_manifest.read_text(encoding="utf-8"))["public"]
+        assert port_usage["includeDirs"] == ["../../../include"]
+        assert port_usage["libs"] == [f"../../../lib/{math_lib.name}"]
+        assert (port_stage / header_rel).is_file()
+        assert (port_stage / "lib" / math_lib.name).is_file()
+        assert (port_stage / "lib" / "fixture" / math_lib.name).is_file()
+        assert (port_stage / "share" / "licenses" / "fixture-port" / "copyright").is_file()
+        assert not (port_stage / "include" / "unrelated.h").exists()
+        assert not (port_stage / "share" / "slate" / "fixture_private").exists()
+
+        # Consume exported SDK via a named provider.
         consumer = work / "sdk-consumer"
         write_json(consumer / "config" / "native.json", native_cfg)
         write_text(consumer / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
@@ -435,11 +552,11 @@ def main() -> int:
             "name": "ext_shared",
             "provider": {"path": "pkg.json"},
         }
-        write_json(pkg_json.with_name("module.json"), companion)
         consumer_project["libraries"] = [norm(pkg_json.with_name("module.json"))]
         write_json(consumer / "slate.json", consumer_project)
         app_manifest = consumer / "app" / "module.json"
         write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        write_json(pkg_json.with_name("module.json"), companion)
         run_at(consumer, [str(builder), "test", "--target", "consumer_app"])
 
         # Manual and imported dependencies can coexist, including in one link.
@@ -596,6 +713,119 @@ def main() -> int:
         )
         assert (app_stage / "share" / "fixture" / "main.c").is_file()
         assert not (app_stage / "share" / "slate" / "consumer_app").exists()
+
+        # Use a real SDK archive via HTTP, then reuse the verified cache offline.
+        sdk_archive = work / "remote-sdk.tar"
+        run_at(
+            work,
+            [str(builder), "fs", "pack", "-C", norm(reexport), norm(sdk_archive),
+             *sorted(p.name for p in reexport.iterdir())],
+        )
+        digest = hashlib.sha256(sdk_archive.read_bytes()).hexdigest()
+        write_json(sdk_fragment, {"libraries": []})
+        consumer_app["private"]["deps"] = ["remote_adapter"]
+        remote_package = {
+            "url": "",
+            "sha256": "0" * 64,
+            "file": "share/slate/adapter/pkg.json",
+        }
+        remote_adapter = {"provider": remote_package, "install": {}}
+        remote_app = {
+            "name": "consumer_app",
+            **consumer_app,
+            "targets": {"remote_adapter": remote_adapter},
+        }
+        remote_args = ["--build-dir", "remote-reexport-build"]
+        remote_test = [str(builder), "test", "--target", "consumer_app", *remote_args]
+        remote_env = {**env, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+        handler = partial(SimpleHTTPRequestHandler, directory=work)
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            remote_package["url"] = f"http://127.0.0.1:{server.server_port}/{sdk_archive.name}"
+            http_thread = Thread(target=server.serve_forever, daemon=True)
+            http_thread.start()
+            try:
+                write_json(app_manifest, remote_app)
+                run_at(consumer, remote_test, env=remote_env, expect_fail="remote SDK SHA-256 mismatch")
+                cache = consumer / "remote-reexport-build" / "sdk-cache"
+                assert not list(cache.iterdir()), "Failed download left a published SDK"
+                remote_package["sha256"] = digest
+                write_json(app_manifest, remote_app)
+                run_at(consumer, remote_test, env=remote_env)
+            finally:
+                server.shutdown()
+                http_thread.join()
+        run_at(consumer, remote_test, env=remote_env)
+        assert (cache / digest / remote_package["file"]).is_file()
+        remote_stage = work / "remote-reexport"
+        run_at(
+            consumer,
+            [str(builder), "install", "--target", "remote_adapter", "--prefix", norm(remote_stage), *remote_args],
+            env=remote_env,
+        )
+        assert (remote_stage / "share" / "slate" / "remote_adapter" / "pkg.json").is_file()
+        assert (remote_stage / "include" / "shared_api.h").is_file()
+
+        # Export the dependency as a reference to the separately installed SDK.
+        linked_stage = consumer / "linked SDK"
+        linked_pkg = linked_stage / "share" / "slate" / "adapter" / "pkg.json"
+        linked_install = [str(builder), "install", "--target", "adapter", "--prefix", norm(linked_stage)]
+        producer_libraries = {"libraries": [norm(moved_pkg)]}
+        linked_libraries = {"libraries": [norm(linked_pkg), norm(moved_pkg)]}
+        consumer_app["private"]["deps"] = ["adapter", "shared"]
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        write_json(sdk_fragment, {"libraries": [norm(reexport_pkg), norm(moved_pkg)]})
+        run_at(consumer, test_sdk, env=env, expect_fail="runtime staging collision")
+
+        adapter["install"]["packageDeps"] = True
+        write_json(app_manifest, adapter)
+        write_json(sdk_fragment, producer_libraries)
+        run_at(consumer, linked_install, env=env)
+        linked_manifest = json.loads(linked_pkg.read_text(encoding="utf-8"))
+        expected_versions = {"shared": pkg_data["version"]}
+        assert linked_manifest["dependencyVersions"] == expected_versions
+        assert linked_manifest["public"]["deps"] == ["shared"]
+        assert not linked_manifest["public"]["includeDirs"]
+        assert not linked_manifest["runtimeBins"]
+        assert not (linked_stage / "include" / "shared_api.h").exists()
+        for declared_runtime in pkg_data["runtimeBins"]:
+            built_runtime = (moved_pkg.parent / declared_runtime).resolve()
+            assert not (linked_stage / built_runtime.relative_to(moved_sdk.resolve())).exists()
+        pc = (linked_stage / "lib" / "pkgconfig" / "adapter.pc").read_text(encoding="utf-8")
+        assert f'Requires: shared = {pkg_data["version"]}\n' in pc
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        write_json(sdk_fragment, linked_libraries)
+        run_at(consumer, test_sdk, env=env)
+
+        consumer_app["private"]["deps"] = ["adapter"]
+        write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+        write_json(sdk_fragment, {"libraries": [norm(linked_pkg)]})
+        run_at(consumer, test_sdk, env=env, expect_fail="adapter references missing target shared")
+        write_json(sdk_fragment, linked_libraries)
+        write_json(moved_pkg, {**pkg_data, "version": "9.0.0"})
+        run_at(consumer, test_sdk, env=env, expect_fail="adapter requires SDK shared version")
+        write_json(moved_pkg, pkg_data)
+
+        adapter["private"] = adapter.pop("public")
+        write_text(consumer / "app" / "main.c",
+                   'int adapter_value(void);\nint main(void) { return adapter_value() == 34 ? 0 : 1; }\n')
+        for kind, scope in (("static", "private"), ("shared", "runtimeDeps")):
+            adapter["kind"] = kind
+            export = f"{export_macro}\n" if kind == "shared" else ""
+            write_text(consumer / "app" / "adapter.c",
+                       f'#include "shared_api.h"\n{export}'
+                       'int adapter_value(void) { return shared_value(); }\n')
+            write_json(app_manifest, adapter)
+            write_json(sdk_fragment, producer_libraries)
+            run_at(consumer, linked_install, env=env)
+            linked_manifest = json.loads(linked_pkg.read_text(encoding="utf-8"))
+            assert linked_manifest["dependencyVersions"] == expected_versions
+            assert "deps" not in linked_manifest["public"]
+            assert linked_manifest[scope] == ({"deps": ["shared"]} if kind == "static" else ["shared"])
+            assert len(linked_manifest["runtimeBins"]) == (1 if kind == "shared" else 0)
+            assert linked_manifest.get("linkage") == ("shared" if kind == "shared" else None)
+            write_json(app_manifest, {"name": "consumer_app", **consumer_app})
+            write_json(sdk_fragment, linked_libraries)
+            run_at(consumer, test_sdk, env=env)
 
         # ---- 2. Relocated install tree template verification ----
         if ns.install_tree:

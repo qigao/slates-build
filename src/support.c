@@ -1034,6 +1034,18 @@ const char *read_file(const char *name, size_t *length) {
   fs_buf_free(&buffer);
   return data;
 }
+static int make_directory(const char *name, int mode) {
+  if (!needs_utf8_filesystem(name))
+    return fs_mkdir(name, mode);
+  fs_root_t *directory;
+  int rc = fs_root_open(parent(name), &directory);
+  if (!rc) {
+    rc = fs_root_mkdir(directory, filename(name), mode);
+    fs_root_close(directory);
+  }
+  return rc;
+}
+
 void mkdirs(const char *name) {
   if (is_dir(name))
     return;
@@ -1041,17 +1053,7 @@ void mkdirs(const char *name) {
   if (same(name, base))
     failf("cannot locate directory root for '{}'", name);
   mkdirs(base);
-  int rc;
-  if (needs_utf8_filesystem(name)) {
-    fs_root_t *directory;
-    rc = fs_root_open(base, &directory);
-    if (!rc) {
-      rc = fs_root_mkdir(directory, filename(name), 0777);
-      fs_root_close(directory);
-    }
-  } else {
-    rc = fs_mkdir(name, 0777);
-  }
+  int rc = make_directory(name, 0777);
   if (rc && !is_dir(name))
     failf("cannot create directory '{}' ({})", name, rc);
 }
@@ -1114,8 +1116,9 @@ void remove_tree(const char *name) {
 
 int try_rename_path(const char *source, const char *destination) {
 #ifdef _WIN32
-  return MoveFileExW(wide(source), wide(destination), MOVEFILE_REPLACE_EXISTING)
-             ? 0 : (int)GetLastError();
+  if (!MoveFileExW(wide(source), wide(destination), MOVEFILE_REPLACE_EXISTING))
+    return (int)GetLastError();
+  return 0;
 #else
   return fs_rename(source, destination);
 #endif
@@ -1279,8 +1282,9 @@ static const char *temporary_path(const char *name) {
 #endif
 }
 
-const char *make_temp_directory(const char *base) {
+const char *make_temp_dir(const char *base) {
   const char *prefix = temporary_path(base);
+  mkdirs(parent(prefix));
   for (unsigned i = 0;; ++i) {
     const char *dir = format_string("{}.{}", prefix, i);
 #ifdef _WIN32

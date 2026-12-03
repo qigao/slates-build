@@ -134,7 +134,7 @@ static void visit_task(Graph *g, Task *task, Strings *stack) {
   task->state = 2;
 }
 
-static void merge_usage(Usage *out, const Usage *in) {
+void merge_compile_usage(Usage *out, const Usage *in) {
   for (size_t i = 0; i < in->includes.count; ++i)
     unique(&out->includes, in->includes.items[i]);
   for (size_t i = 0; i < in->flags.count; ++i)
@@ -229,8 +229,11 @@ static void visit_module(Graph *g, Module *m, Strings *stack) {
   m->state = 1;
   m->selected = true;
   push(stack, m->name);
-  if (m->kind == MODULE_PROVIDER && !member(m->provider, "root"))
+  if (m->kind == MODULE_PROVIDER &&
+      (!member(m->provider, "root") || member(m->provider, "port")))
     resolve_package(g, m);
+  m->sdk_runtime_bins = m->runtime_bins;
+  m->declared_public_usage = m->public_usage;
   if (m->kind == MODULE_EXECUTABLE || m->kind == MODULE_SHARED) {
     Project *p = g->project;
     Strings runtime = {0};
@@ -255,14 +258,14 @@ static void visit_module(Graph *g, Module *m, Strings *stack) {
         failf("{} cannot link to {}; declare a tool or runtime dependency",
               m->name, dep->name);
       visit_module(g, dep, stack);
-      merge_usage(&m->compile_usage, &dep->public_usage);
+      merge_compile_usage(&m->compile_usage, &dep->public_usage);
       if (j == 0)
-        merge_usage(&inherited, &dep->public_usage);
+        merge_compile_usage(&inherited, &dep->public_usage);
     }
   }
-  merge_usage(&m->compile_usage, &m->public_usage);
-  merge_usage(&m->compile_usage, &m->private_usage);
-  merge_usage(&inherited, &m->public_usage);
+  merge_compile_usage(&m->compile_usage, &m->public_usage);
+  merge_compile_usage(&m->compile_usage, &m->private_usage);
+  merge_compile_usage(&inherited, &m->public_usage);
   inherited.libs = m->public_usage.libs;
   inherited.lib_dirs = m->public_usage.lib_dirs;
   inherited.link_flags = m->public_usage.link_flags;
@@ -326,28 +329,87 @@ static void visit_module(Graph *g, Module *m, Strings *stack) {
 }
 
 static void walk_link(const Graph *g, const Module *m, Strings *visited,
-                      Strings *out) {
+                      Strings *out, bool stop_at_package) {
   if (contains(visited, m->name))
     return;
   push(visited, m->name);
-  if (m->kind == MODULE_STATIC || m->kind == MODULE_HEADER_ONLY ||
-      m->kind == MODULE_PROVIDER) {
+  if (!(stop_at_package && m->sdk_name) && !m->sdk_shared &&
+      (m->kind == MODULE_STATIC || m->kind == MODULE_HEADER_ONLY ||
+       m->kind == MODULE_PROVIDER)) {
     const Strings *edges[] = {&m->private_deps, &m->public_deps};
     for (size_t j = 0; j < 2; ++j)
       for (size_t i = edges[j]->count; i; --i)
-        walk_link(g, find_module(g, edges[j]->items[i - 1]), visited, out);
+        walk_link(g, find_module(g, edges[j]->items[i - 1]), visited, out,
+                  stop_at_package);
   }
   push(out, m->name);
 }
 
-void link_modules(const Graph *g, const Module *m, Strings *order) {
+void ordered_link_modules(const Graph *g, const Module *m, Strings *order,
+                          bool stop_at_package) {
   Strings reverse = {0}, visited = {0};
   const Strings *edges[] = {&m->private_deps, &m->public_deps};
   for (size_t j = 0; j < 2; ++j)
     for (size_t i = edges[j]->count; i; --i)
-      walk_link(g, find_module(g, edges[j]->items[i - 1]), &visited, &reverse);
+      walk_link(g, find_module(g, edges[j]->items[i - 1]), &visited, &reverse,
+                stop_at_package);
   for (size_t i = reverse.count; i; --i)
     push(order, reverse.items[i - 1]);
+}
+
+void link_modules(const Graph *g, const Module *m, Strings *order) {
+  ordered_link_modules(g, m, order, false);
+}
+
+static bool is_vcpkg_package(const Module *m) {
+  return member(m->provider, "port") != NULL;
+}
+
+static void collect_public_ports(const Graph *g, const Module *m,
+                                 Strings *visited, Strings *ports) {
+  if (contains(visited, m->name))
+    return;
+  push(visited, m->name);
+  if (is_vcpkg_package(m))
+    unique(ports, m->name);
+  for (size_t i = 0; i < m->public_deps.count; ++i)
+    collect_public_ports(g, find_module(g, m->public_deps.items[i]), visited,
+                         ports);
+}
+
+static void prepare_vcpkg_exports(Graph *g) {
+  Project *p = g->project;
+  if (same(p->request->command, "_env"))
+    return;
+  Strings ports = {0}, public_seen = {0};
+  for (size_t i = 0; i < g->count; ++i) {
+    const Module *m = g->modules[i];
+    if (!m->selected || m->tools != &p->target || m->test_only)
+      continue;
+    if (is_vcpkg_package(m) && contains(&p->request->targets, m->name))
+      unique(&ports, m->name);
+    if (!m->export_target)
+      continue;
+    collect_public_ports(g, m, &public_seen, &ports);
+    if (m->kind == MODULE_SHARED)
+      continue;
+    // A static SDK carries its private link inputs as well as its public ones.
+    Strings dependencies = {0};
+    link_modules(g, m, &dependencies);
+    for (size_t j = 0; j < dependencies.count; ++j) {
+      const Module *dep = find_module(g, dependencies.items[j]);
+      if (is_vcpkg_package(dep) && (dep->public_usage.libs.count ||
+                                    dep->public_usage.lib_dirs.count ||
+                                    dep->private_usage.libs.count ||
+                                    dep->private_usage.lib_dirs.count))
+        unique(&ports, dep->name);
+    }
+  }
+  for (size_t i = 0; i < ports.count; ++i) {
+    Module *port = find_module(g, ports.items[i]);
+    port->export_target = true;
+    resolve_vcpkg_dev(p, port);
+  }
 }
 
 Graph load_graph(Project *p) {
@@ -387,9 +449,28 @@ Graph load_graph(Project *p) {
       }
     }
   } while (changed);
+  prepare_vcpkg_exports(&g);
   for (size_t i = 0; i < g.count; ++i) {
     Module *m = g.modules[i];
-    if (!m->selected || !m->artifact)
+    if (!m->selected)
+      continue;
+    if (m->dependency_versions) {
+      for (size_t j = 0; j < json_object_size(m->dependency_versions); ++j) {
+        const char *name = json_object_key(m->dependency_versions, j);
+        const char *version =
+            string(json_object_value(m->dependency_versions, j), m->manifest);
+        if (!contains(&m->public_deps, name) &&
+            !contains(&m->private_deps, name) &&
+            !contains(&m->runtime_deps, name))
+          failf("{}: version declared for non-dependency {}", m->name, name);
+        const Module *dep = find_module(&g, name);
+        if (!same(dep->sdk_name, name) || !same(dep->sdk_version, version))
+          failf("{} requires SDK {} version {}, found {}", m->name, name,
+                version,
+                dep->sdk_version ? dep->sdk_version : "no installed SDK");
+      }
+    }
+    if (!m->artifact)
       continue;
     if (producer(&g, m->artifact) ||
         (m->import_lib && producer(&g, m->import_lib)))
@@ -535,7 +616,7 @@ static Json *graph_headers(const Project *p, const Module *m,
 
   for (size_t i = 0; i < m->install_count; ++i) {
     const InstallMapping *mapping = &m->install[i];
-    if (mapping->component != INSTALL_DEV)
+    if (mapping->component != INSTALL_DEV || mapping->directory_reference)
       continue;
     const char *from = mapping->from;
     if (strchr(from, '*'))

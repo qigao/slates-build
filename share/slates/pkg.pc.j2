@@ -3,5 +3,7 @@ prefix=${pcfiledir}/../..
 Name: {{ name }}
 Description: {{ name }}
 Version: {{ version }}
-Cflags: {{ cflags }}
+{% if requires %}Requires: {{ requires }}
+{% endif %}{% if requires_private %}Requires.private: {{ requires_private }}
+{% endif %}Cflags: {{ cflags }}
 Libs: {{ libs }}

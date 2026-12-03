@@ -604,6 +604,26 @@ static void check_link_abi(const Graph *g, const Module *m,
   }
 }
 
+static void runtime_closure(const Graph *g, const Module *m, Strings *visited,
+                            Strings *runtime, Strings *artifacts) {
+  if (contains(visited, m->name))
+    return;
+  push(visited, m->name);
+  if (m->artifact && m->kind == MODULE_SHARED) {
+    unique(runtime, m->artifact);
+    if (artifacts)
+      unique(artifacts, m->artifact);
+  }
+  for (size_t i = 0; i < m->runtime_bins.count; ++i)
+    unique(runtime, m->runtime_bins.items[i]);
+  const Strings *edges[] = {&m->public_deps, &m->private_deps,
+                            &m->runtime_deps};
+  for (size_t j = 0; j < 3; ++j)
+    for (size_t i = 0; i < edges[j]->count; ++i)
+      runtime_closure(g, find_module(g, edges[j]->items[i]), visited, runtime,
+                      artifacts);
+}
+
 static void link_module(NinjaEdges *edges, const Graph *g, const Module *m,
                         const BuildTemplate *templates) {
   const Toolchain *t = m->tools;
@@ -667,6 +687,7 @@ static void link_module(NinjaEdges *edges, const Graph *g, const Module *m,
     add_items(&args, &inputs);
     library_flags(g, m, &m->public_usage, &dirs, &args, &inputs);
     library_flags(g, m, &m->private_usage, &dirs, &args, &inputs);
+    Strings sdk_runtime = {0}, visited = {0};
     for (size_t i = 0; i < modules.count; ++i) {
       const Module *dep = find_module(g, modules.items[i]);
       const char *file = dep->import_lib ? dep->import_lib : dep->artifact;
@@ -677,6 +698,21 @@ static void link_module(NinjaEdges *edges, const Graph *g, const Module *m,
       library_flags(g, m, &dep->public_usage, &dirs, &args, &inputs);
       if (link_private(dep))
         library_flags(g, m, &dep->private_usage, &dirs, &args, &inputs);
+      if (same(t->os, "linux") && dep->sdk_shared)
+        runtime_closure(g, dep, &visited, &sdk_runtime, NULL);
+    }
+    /* ELF linkers resolve indirect SDK libraries at link time. Keep their
+       search paths out of the installed binary's runtime search path. */
+    Strings runtime_dirs = {0};
+    for (size_t i = 0; i < sdk_runtime.count; ++i) {
+      unique(&inputs, sdk_runtime.items[i]);
+      unique(&runtime_dirs, parent(sdk_runtime.items[i]));
+    }
+    for (size_t i = 0; i < runtime_dirs.count; ++i) {
+      push(&args, "-Xlinker");
+      push(&args, "-rpath-link");
+      push(&args, "-Xlinker");
+      push(&args, runtime_dirs.items[i]);
     }
   }
   if (m->import_lib)
@@ -701,7 +737,8 @@ static void task_edges(NinjaEdges *edges, const Graph *g) {
     if (task->tool) {
       const Module *tool = find_module(g, task->tool);
       push(&args, tool->artifact);
-      unique(&inputs, tool->artifact);
+      /* The tool alias brings its staged runtime files into the task edge. */
+      unique(&inputs, module_alias(tool));
       add_items(&args, &task->args);
     } else if (task->program) {
       if (task->env_ops.count) {
@@ -739,22 +776,6 @@ static void task_edges(NinjaEdges *edges, const Graph *g) {
   }
 }
 
-static void runtime_closure(const Graph *g, const Module *m, Strings *visited,
-                            Strings *runtime) {
-  if (contains(visited, m->name))
-    return;
-  push(visited, m->name);
-  if (m->artifact && m->kind == MODULE_SHARED)
-    unique(runtime, m->artifact);
-  for (size_t i = 0; i < m->runtime_bins.count; ++i)
-    unique(runtime, m->runtime_bins.items[i]);
-  const Strings *edges[] = {&m->public_deps, &m->private_deps,
-                            &m->runtime_deps};
-  for (size_t j = 0; j < 3; ++j)
-    for (size_t i = 0; i < edges[j]->count; ++i)
-      runtime_closure(g, find_module(g, edges[j]->items[i]), visited, runtime);
-}
-
 const char *module_alias(const Module *module) {
   return format_string("module/{}", module->name);
 }
@@ -778,19 +799,18 @@ static void emit_aliases(NinjaEdges *edges, const Graph *g) {
         for (size_t k = 0; k < task->outputs.count; ++k)
           unique(&outputs, task->outputs.items[k]);
     }
-    Strings runtime = {0}, visited = {0};
+    Strings runtime = {0}, visited = {0}, artifacts = {0};
     if (m->kind == MODULE_EXECUTABLE || m->kind == MODULE_SHARED)
-      runtime_closure(g, m, &visited, &runtime);
+      runtime_closure(g, m, &visited, &runtime, &artifacts);
     for (size_t j = 0; j < runtime.count; ++j) {
       const char *source = runtime.items[j];
       if (same(source, m->artifact))
         continue;
-      const char *dir =
-          starts(parent(source), p->build_dir) && !same(m->tools->os, "windows")
-              ? parent(source)
-              : parent(m->artifact);
-      if (!inside(p->build_dir, source) && !same(m->tools->os, "windows"))
-        dir = path(p->build_dir, "lib");
+      const bool windows = same(m->tools->os, "windows");
+      // A cached SDK is under build_dir but its files are external inputs.
+      const char *dir = windows                        ? parent(m->artifact)
+                        : contains(&artifacts, source) ? parent(source)
+                                                       : path(p->build_dir, "lib");
       const char *destination = path(dir, filename(source));
       if (!same(destination, source)) {
         if (producer(g, destination))

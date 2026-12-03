@@ -262,7 +262,7 @@ static void apply_module_fields(Graph *g, Module *m, const Module *usage_context
   const Json *install = member(value, "install");
   if (install) {
     const char *where = format_string("{}.install", origin);
-    check_fields(install, where, " headers assets version ");
+    check_fields(install, where, " headers assets version packageDeps ");
     m->export_target = m->kind != MODULE_EXECUTABLE &&
                        !same(json_get_string(m->data, "kind"), "cmeta_plugin");
     const char *version = optional_string(member(install, "version"), where);
@@ -270,6 +270,12 @@ static void apply_module_fields(Graph *g, Module *m, const Module *usage_context
       if (!identifier(version))
         failf("{}: invalid SDK version '{}'", where, version);
       m->export_version = version;
+    }
+    const Json *package_deps = member(install, "packageDeps");
+    if (package_deps) {
+      if (!m->export_target || json_type(package_deps) != JSON_BOOL)
+        failf("{}: packageDeps requires a library export and a boolean", where);
+      m->export_package_deps = json_bool(package_deps);
     }
     const char *fields[] = {"assets", "headers"};
     for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
@@ -372,11 +378,17 @@ static void check_provider_forms(const Json *data, const char *name) {
     const Json *root = member(provider, "root");
     const Json *path_value = member(provider, "path");
     if (root || path_value) {
-      check_fields(provider, origin, root ? " root " : " path ");
+      if (root && member(provider, "port")) {
+        check_fields(provider, origin, " root port pc static ");
+        if (!same(string(root, origin), "$vcpkg"))
+          failf("{}: port requires the $vcpkg root", origin);
+      } else {
+        check_fields(provider, origin, root ? " root " : " path ");
+      }
       if (!*string(root ? root : path_value, origin))
         failf("{}: expected a nonempty path", origin);
     } else {
-      check_fields(provider, origin, " url sha256 ");
+      check_fields(provider, origin, " url sha256 file ");
       if (!member(provider, "url") || !member(provider, "sha256"))
         failf("{}: remote provider requires url and sha256", origin);
       string(member(provider, "url"), origin);
@@ -390,7 +402,9 @@ static void check_provider_forms(const Json *data, const char *name) {
     return;
   check_fields(data, name,
                " $schema include modules targets forEach name visibility "
-               "toolchainRole testOnly when variants provider ");
+               "toolchainRole testOnly when variants provider install ");
+  if (member(data, "install"))
+    check_fields(member(data, "install"), name, " ");
   for (size_t i = 0; i < count; ++i)
     check_fields(json_array_get(variants, i), format_string("{}.variants[{}]", name, i),
                  " when provider ");

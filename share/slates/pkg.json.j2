@@ -6,5 +6,9 @@
   "abi": {{ abi | tojson }},
   "config": {{ config | tojson }},
   "public": {{ usage }},
-  "runtimeBins": {{ runtime }}
+  "runtimeBins": {{ runtime }}{% if linkage %},
+  "linkage": {{ linkage | tojson }}{% endif %}{% if private_usage %},
+  "private": {{ private_usage }}{% endif %}{% if runtime_deps %},
+  "runtimeDeps": {{ runtime_deps }}{% endif %}{% if dependency_versions %},
+  "dependencyVersions": {{ dependency_versions }}{% endif %}
 }

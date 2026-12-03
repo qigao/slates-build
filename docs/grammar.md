@@ -380,6 +380,7 @@ SdkImport = record {
   "visibility"?: list(Visibility); "toolchainRole"?: "target" | "host";
   "testOnly"?: Boolean; "when"?: When;
   "provider"?: PackageProvider;
+  "install"?: record {};
   "variants"?: list(record { "when": When; "provider"?: PackageProvider; });
 };
 
@@ -474,7 +475,7 @@ selected source list. Header-only and provider targets have no compiled sources.
 ```ebnf
 InstallMappings = record {
   "headers"?: list(InstallMapping); "assets"?: list(InstallMapping);
-  "version"?: Identifier;
+  "version"?: Identifier; "packageDeps"?: Boolean;
 };
 InstallMapping = record { "from": Path; "to": String; };
 ```
@@ -500,6 +501,15 @@ Exported include directories and explicit library paths must resolve to
 installed files. Slate generates and checks SDK metadata when building the
 `dev` component. Static exports include their link dependencies. Install
 `runtime,dev` together when consuming a shared library and its runtime files.
+When `packageDeps` is `true`, the metadata references imported SDKs by
+their published name and exact version. `public.deps` carries public usage,
+`private.deps` retains private static link dependencies, and `runtimeDeps`
+retains runtime-only dependencies. Every referenced name has an entry in
+`dependencyVersions`. Import these packages under their published names.
+An exported shared library records `linkage: "shared"`, which preserves
+the shared link boundary when it is imported. Its public dependencies
+still supply compile requirements and runtime files.
+The consumer's toolchain provides the configured compiler runtime files.
 `outputPrefix` applies to `shared` and `cmeta_plugin` and may be empty.
 Source extensions are `.c`, `.cc`, `.cpp`, `.cxx`, `.C`, and `.cu`. GNU-style
 drivers also accept Objective-C `.m` and selected `.c` files listed under
@@ -557,9 +567,11 @@ emit `-L` or `/LIBPATH:`, and existing matching files become Ninja inputs.
 ### SDK provider
 
 ```ebnf
-CustomProvider = record { "root": Path; };
+CustomProvider = record { "root": Path; }
+               | record { "root": "$vcpkg"; "port": Identifier;
+                          "pc"?: Identifier; "static"?: Boolean; };
 PackageProvider = record { "path": Path; }
-                | record { "url": String; "sha256": String; };
+                | record { "url": String; "sha256": String; "file"?: Path; };
 ```
 
 A build target declares a `kind`. An external library declares a provider
@@ -579,8 +591,10 @@ library's identity is its target name. Importing a package whose exported
 Relative provider paths resolve from the module manifest.
 
 A remote provider takes an HTTP(S) archive URL and its lowercase SHA-256 digest.
-The archive must contain exactly one `pkg.json` and preserve the SDK layout
-around it. On a cache miss Slate downloads the archive with `curl` from PATH,
+Set `file` to the archive-relative manifest path when the archive contains
+multiple packages. Omit it for an archive with exactly one `pkg.json`.
+Set `"install": {}` on an import to re-export it under the target name.
+On a cache miss Slate downloads the archive with `curl` from PATH,
 verifies it with the same SHA-256 implementation as `slate fs sha256`,
 then extracts it with `slate fs unpack` (ZIP, tar or gzip-compressed tar).
 Slate caches verified packages in `$builddir/sdk-cache/<sha256>` for offline use.
@@ -593,9 +607,11 @@ or `kind: "prebuilt_lib"` with `provider.root` pointing at its SDK directory.
 Make its relative usage paths relative to that directory. For a former
 `package.provider: "salts"` target, move `package.file` to `provider.path`
 and remove the old kind and package object. The SDK reader accepts the legacy `kind: "prebuilt"`
-marker in exported package files. New exports omit it. For former vcpkg provider targets, declare
-the libraries, includes, transitive dependencies and runtime files explicitly
-against the selected triplet.
+marker in exported package files. New exports omit it. For a vcpkg port,
+use `{"root":"$vcpkg","port":"<name>"}` in `provider`. Slate reads the
+installed port metadata for the active triplet and stages its development
+files when exporting a dependent SDK. Set `pc` to select a pkg-config
+module and `static` to request its static link flags.
 
 ### Merge precedence
 
@@ -660,7 +676,8 @@ Test = record {
 - Each task requires exactly one of `builtin`, `tool`, or `program`. A
   `tool` can name a host-runnable executable target or a preset fragment's
   `tools` entry. A module name takes precedence and must identify a
-  host-runnable executable. Slate prepends the
+  host-runnable executable. The task waits for the module's binary and
+  staged runtime files. For a named tool, Slate prepends the
   declared tool's `args` and resolves its `program` relative to the project
   root or through `PATH`. A declared `HostTool` may also specify `env`,
   `envPrepend`, and `envAppend` (using the host path-list separator `;` on
@@ -769,7 +786,7 @@ declared task producer; its output participates in Ninja's dependency graph.
 | `compile_gnu.json.j2`, `compile_msvc.json.j2` | Strings `standard`, `triple`, `darwin_arch`, `sysroot`, `source`, `output`, `depfile`. Booleans `cxx`, `objc`, `pic`. Lists of strings `includes`, `defines`, `flags`. Record `policy` below. |
 | `link_*.json.j2`, `archive_*.json.j2` | Strings `os`, `machine`, `triple`, `darwin_arch`, `sysroot`, `output`, `output_name`, `import_lib`, `pdb`, `lto`, `sanitizers`. Boolean `shared`. List of strings `lib_dirs`. |
 | `build.ninja.j2` | Integer `link_pool_depth`. List `rules` with string fields `name`, `kind`. List `edges` with string fields `rule`, `outputs`, `implicit_outputs`, `inputs`, `implicit_inputs`, `order_only`, `run`, `response`, `argv`, `dep`. |
-| `pkg.json.j2`, `pkg.pc.j2` | Strings `name`, `version`, `os`, `arch`, `abi`, `config`. The `usage` and `runtime` strings contain JSON. The `cflags` and `libs` strings contain escaped pkg-config fragments. |
+| `pkg.json.j2`, `pkg.pc.j2` | Strings `name`, `version`, `os`, `arch`, `abi`, `config`, `linkage`. The `usage` and `runtime` strings contain JSON. The optional JSON fragments `private_usage`, `runtime_deps`, and `dependency_versions` are empty when absent. The `cflags`, `libs`, `requires`, and `requires_private` strings contain pkg-config fragments. |
 
 Compile `policy` has string fields `optimization`, `debug_info`, `warnings`,
 `runtime_lib`, `rtti`, `exceptions`, `lto`, `sanitizers`, and
