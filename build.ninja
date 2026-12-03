@@ -3,7 +3,7 @@ builddir = out/bootstrap/driver
 bootstrap_dir = out/bootstrap
 
 rule configure_bootstrap
-  command = python3 configure_bootstrap.py --build-dir "$bootstrap_dir"
+  command = python3 bootstrap.py --build-dir "$bootstrap_dir"
   description = Configure bootstrap from the project and SDK manifests
   restat = 1
 
@@ -14,6 +14,6 @@ rule build_bootstrap
 
 # Process environment overrides .env, so recheck configuration on each invocation.
 build check_environment: phony
-build $bootstrap_dir/ninja/build.ninja: configure_bootstrap configure_bootstrap.py slate.json src/module.json check_environment
+build $bootstrap_dir/ninja/build.ninja: configure_bootstrap bootstrap.py slate.json src/module.json check_environment
 build bootstrap: build_bootstrap $bootstrap_dir/ninja/build.ninja check_environment
 default bootstrap
