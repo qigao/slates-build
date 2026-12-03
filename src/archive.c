@@ -640,6 +640,32 @@ static void validate_symlink_target(const char *dest_root, const char *link_abs,
   if (!inside(dest_root, resolved))
     failf("archive: refusing symlink target escaping destination: '{}'",
           target);
+  // An interior ".." can resolve differently if a preceding component is a
+  // symlink. Leading parent components are relative to the verified link parent.
+  bool descended = false;
+  for (const char *p = target; *p;) {
+    p += strspn(p, "/\\");
+    size_t n = strcspn(p, "/\\");
+    if (n == 2 && !strncmp(p, "..", n)) {
+      if (descended)
+        failf("archive: ambiguous parent component in symlink target '{}'", target);
+    } else if (n && !(n == 1 && *p == '.')) {
+      descended = true;
+    }
+    p += n;
+  }
+}
+
+static const char *unpack_path(const char *directory, const char *relative) {
+  const char *file = path(directory, relative);
+  if (!inside(directory, file) || same(directory, file))
+    failf("archive: path escapes destination: '{}'", relative);
+  const size_t root_length = strlen(directory);
+  for (const char *p = file; strlen(p) > root_length; p = parent(p)) {
+    if (is_link(p))
+      failf("archive: refusing to extract through a link: '{}'", p);
+  }
+  return file;
 }
 
 typedef enum {
@@ -976,9 +1002,7 @@ static void unpack_tar_buf(const uint8_t *data, size_t len,
     const char *rel = sanitize_archive_path(raw_name, strip, &skipped);
     if (skipped)
       continue;
-    const char *out_path = path(dest_dir, rel);
-    if (!inside(dest_dir, out_path))
-      failf("archive: path escapes destination: '{}'", raw_name);
+    const char *out_path = unpack_path(dest_dir, rel);
 
     if (typeflag == '5' || typeflag == 'D') {
       mkdirs(out_path);
@@ -1197,21 +1221,20 @@ static void unpack_zip_buf(const uint8_t *data, size_t len,
     const char *rel = sanitize_archive_path(raw_name, strip, &skipped);
     if (skipped)
       continue;
-    const char *out_path = path(dest_dir, rel);
-    if (!inside(dest_dir, out_path))
-      failf("archive: path escapes destination: '{}'", raw_name);
+    const char *out_path = unpack_path(dest_dir, rel);
 
     if (is_dir_entry) {
       mkdirs(out_path);
       continue;
     }
 
-    if (local_off + 30 > len || rd_le32(data + local_off) != 0x04034B50u)
+    if (local_off > len || len - local_off < 30 ||
+        rd_le32(data + local_off) != 0x04034B50u)
       failf("archive: corrupt zip local header for '{}'", raw_name);
     const uint16_t l_nlen = rd_le16(data + local_off + 26);
     const uint16_t l_elen = rd_le16(data + local_off + 28);
     const uint64_t data_off = local_off + 30 + l_nlen + l_elen;
-    if (data_off + comp_size > len)
+    if (data_off > len || comp_size > len - data_off)
       failf("archive: truncated zip entry '{}'", raw_name);
 
     ByteBuf decoded = {0};

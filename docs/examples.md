@@ -89,7 +89,7 @@ metadata files.
 | File in `share/slate/stats/` | Role |
 | --- | --- |
 | `pkg.json` | Generated metadata with the version, platform, ABI, include directories, link inputs, and runtime files. |
-| `module.json` | The producer's [companion manifest](https://github.com/qigao/slates-build/blob/main/apps/stats/sdk/module.json), installed beside `pkg.json`. It declares `stats` as an external target and points `package.file` at `pkg.json`. |
+| `module.json` | The producer's [companion manifest](https://github.com/qigao/slates-build/blob/main/apps/stats/sdk/module.json), installed beside `pkg.json`. It declares `stats` as an external target and points `provider.path` at `pkg.json`. |
 
 <a id="use-the-sdk-from-another-project"></a>
 
@@ -119,8 +119,8 @@ The program calls `stats_mean()` with the values 2, 4, and 6 and prints
 ### Run from an editor
 
 In VS Code, open the repository root. The workspace points the Slate extension
-to the CLI in `out/bootstrap`. On Windows, the **CMake: configure and build Slate**
-task builds that CLI. On other platforms, use CMake with `-B out/bootstrap`.
+to the CLI in `out/bootstrap/bin`. Run the **Ninja: bootstrap Slate** task
+or run `ninja` from the repository root to build it.
 In OpenIDEA, configure the plugin to use Slate v0.1.15 or later.
 
 After installing the SDK, expand **apps → consumer** in the Slate sidebar.

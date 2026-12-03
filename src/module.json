@@ -181,11 +181,12 @@
       "SLATE_VERSION": "\"0.1.21\""
     },
     "deps": [
-      "salts_core",
-      "salts_cmd_parser",
-      "salts_json_parser",
-      "salts_mustache",
-      "salts_jinja_cmeta"
+      "cmd_parser",
+      "json_parser",
+      "mustache",
+      "jinja",
+      "cmeta_cmeta",
+      "salts"
     ]
   },
   "variants": [

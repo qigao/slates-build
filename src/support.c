@@ -992,6 +992,17 @@ const char *probe_program(const char *program, const char *const *args,
   return NULL;
 }
 
+FILE *open_binary_input(const char *name) {
+#ifdef _WIN32
+  FILE *file = _wfopen(wide(name), L"rb");
+#else
+  FILE *file = fopen(name, "rb");
+#endif
+  if (!file)
+    failf("cannot open '{}' for reading: {}", name, strerror(errno));
+  return file;
+}
+
 const char *read_file(const char *name, size_t *length) {
   if (needs_utf8_filesystem(name)) {
     fs_root_t *directory;
@@ -1101,18 +1112,22 @@ void remove_tree(const char *name) {
     failf("cannot remove '{}' ({})", name, rc);
 }
 
+int try_rename_path(const char *source, const char *destination) {
+#ifdef _WIN32
+  return MoveFileExW(wide(source), wide(destination), MOVEFILE_REPLACE_EXISTING)
+             ? 0 : (int)GetLastError();
+#else
+  return fs_rename(source, destination);
+#endif
+}
+
 void rename_path(const char *source, const char *destination) {
   if (!path_exists(source))
     failf("cannot move '{}': path does not exist", source);
   mkdirs(parent(destination));
-#ifdef _WIN32
-  if (!MoveFileExW(wide(source), wide(destination), MOVEFILE_REPLACE_EXISTING))
-    failf("cannot move '{}' to '{}' ({})", source, destination, GetLastError());
-#else
-  int rc = fs_rename(source, destination);
+  int rc = try_rename_path(source, destination);
   if (rc)
     failf("cannot move '{}' to '{}' ({})", source, destination, rc);
-#endif
 }
 
 void touch_file(const char *name) {
@@ -1262,6 +1277,24 @@ static const char *temporary_path(const char *name) {
 #else
   return format_string("{}.tmp.{}", name, (long)getpid());
 #endif
+}
+
+const char *make_temp_directory(const char *base) {
+  const char *prefix = temporary_path(base);
+  for (unsigned i = 0;; ++i) {
+    const char *dir = format_string("{}.{}", prefix, i);
+#ifdef _WIN32
+    if (CreateDirectoryW(wide(dir), NULL))
+      return dir;
+    if (GetLastError() != ERROR_ALREADY_EXISTS)
+      failf("cannot create temporary directory '{}'", dir);
+#else
+    if (mkdir(dir, 0700) == 0)
+      return dir;
+    if (errno != EEXIST)
+      failf("cannot create temporary directory '{}': {}", dir, strerror(errno));
+#endif
+  }
 }
 
 void write_file(const char *name, const char *data, size_t length) {

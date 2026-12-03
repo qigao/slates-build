@@ -57,13 +57,12 @@ int main(void) {
     $sdkStage = (Resolve-Path (Join-Path $env:RUNNER_TEMP 'slate-sdks')).Path
     $hidden = @()
     try {
-        foreach ($sdk in @('SALTS_BASE_ROOT', 'SALTS_UTILS_ROOT', 'CMETA_ROOT')) {
-            $directory = (Resolve-Path (Join-Path $sdkStage $sdk)).Path
-            if ((Split-Path $directory -Parent) -ne $sdkStage) { throw "Unexpected SDK path: $directory" }
-            Rename-Item -LiteralPath $directory -NewName "$sdk.hidden"
-            $hidden += $sdk
-            Remove-Item -LiteralPath "Env:$sdk" -ErrorAction SilentlyContinue
-        }
+        $sdk = 'sdk'
+        $directory = (Resolve-Path (Join-Path $sdkStage $sdk)).Path
+        if ((Split-Path $directory -Parent) -ne $sdkStage) { throw "Unexpected SDK path: $directory" }
+        Rename-Item -LiteralPath $directory -NewName "$sdk.hidden"
+        $hidden += $sdk
+        Remove-Item -LiteralPath Env:SALTS_BASE_ROOT,Env:SALTS_UTILS_ROOT,Env:CMETA_ROOT -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath Env:LD_LIBRARY_PATH,Env:DYLD_LIBRARY_PATH -ErrorAction SilentlyContinue
         $binary = Join-Path $relocated "$name/bin/slate$suffix"
         $arguments = @('run', '--root', $project, '--target', 'package-check', '--build-dir', 'out/ci-package')

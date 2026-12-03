@@ -562,7 +562,7 @@ static void collect_lib_dirs(Strings *dirs, const Usage *usage) {
 }
 
 static bool link_private(const Module *m) {
-  return m->kind == MODULE_STATIC || m->kind == MODULE_PREBUILT;
+  return m->kind == MODULE_STATIC || m->kind == MODULE_PROVIDER;
 }
 
 static void compare_abi_option(const Module *m, const Module *dep,

@@ -823,13 +823,17 @@ static void sha256_final_hex(Sha256 *ctx, char out[65]) {
   out[64] = '\0';
 }
 
-static void sha256_file_hex(const char *file_path, char out[65]) {
-  size_t len = 0;
-  const char *data = read_file(file_path, &len);
+void sha256_file_hex(const char *file_path, char out[65]) {
+  FILE *file = open_binary_input(file_path);
   Sha256 ctx;
   sha256_init(&ctx);
-  if (len)
-    sha256_update(&ctx, (const uint8_t *)data, len);
+  uint8_t chunk[32768];
+  size_t len;
+  while ((len = fread(chunk, 1, sizeof(chunk), file)) != 0)
+    sha256_update(&ctx, chunk, len);
+  int error = ferror(file);
+  if (fclose(file) || error)
+    failf("cannot read '{}' for SHA-256", file_path);
   sha256_final_hex(&ctx, out);
 }
 

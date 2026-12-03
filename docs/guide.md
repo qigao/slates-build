@@ -12,8 +12,8 @@ options, use a build from source.
 
 Install Ninja and the ABI-matched SDKs listed in the
 [bootstrap README](https://github.com/qigao/slates-build#bootstrap). Download a
-published Slate CLI from GitHub Releases (or run `python3 bootstrap.py` on a
-new platform without a prebuilt binary), then build and install Slate with
+Slate CLI with SDK provider support (or run `ninja` from the checkout and use
+its binary in `out/bootstrap/bin`), then build and install Slate with
 Slate itself:
 
 ```sh
@@ -128,8 +128,8 @@ Set `SDK_ROOT` in `.env` or the process environment. Headers, link libraries,
 and runtime files resolve relative to `pkg.json`. For a direct import from
 `<prefix>/share/slate/<target>/pkg.json`, a downstream SDK installation
 copies the package's headers and link inputs with their prefix-relative paths.
-The `salts` provider in a module or an SDK companion remains
-available for a local alias or additional usage requirements and install rules.
+A `provider.path` pointing at `pkg.json` in a module or an SDK companion remains
+available for a local alias.
 [See the sample SDK](examples.md#export-and-consume-an-sdk)
 
 ## Archive helpers
@@ -142,6 +142,11 @@ slate fs pack -C dist my-sdk.tar.gz my-sdk
 slate fs pack -C dist my-sdk.zip my-sdk
 slate fs unpack --strip 1 my-sdk.tar.gz unpacked/
 ```
+
+Unpacking rejects entry paths that pass through a symbolic link. Relative
+link targets can start with `../` when they stay inside the destination.
+Parent components after a named directory in a link target are rejected
+because their meaning depends on how that directory resolves.
 
 ## Run Ninja subtools
 
@@ -504,21 +509,20 @@ manifest can also `include` other module manifests. Paths in each library
 manifest resolve from that file's directory. Slate adds the library targets
 to the current project and tracks the manifests for Ninja regeneration.
 
-## Use an installed vcpkg package
+## Import an SDK
 
 ```json
 {
-  "kind": "external",
-  "package": { "provider": "vcpkg", "name": "fmt", "static": true }
+  "name": "stats",
+  "provider": { "path": "../dist/share/slate/stats/pkg.json" }
 }
 ```
 
-Set `vcpkgRoot` and `vcpkgTriplet` on the matching platform candidate and
-make `pkgconf` available on the build host for .pc imports. Depend on this
-module through `public.deps` or `private.deps`. The provider selects the
-headers, libraries and runtime files for the active triplet and configuration.
-Use `public.libDirs` with `public.libs` when declaring search directories
-without a provider. [Package provider grammar](grammar.md#package-providers).
+To restore a remote SDK, replace `path` with `url` and `sha256` in the same
+object. Pin the checksum of the archive. Targets depend on `stats` through
+`public.deps` or `private.deps`. For a raw vcpkg installation, set
+`provider.root` to `$vcpkg` and declare the triplet's include paths,
+libraries and runtime files. [SDK provider grammar](grammar.md#sdk-provider)
 
 ## Declare tasks and customize rules
 
