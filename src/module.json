@@ -180,7 +180,7 @@
     ],
     "defines": {
       "SLATE_NAME": "\"slate\"",
-      "SLATE_VERSION": "\"0.1.25\""
+      "SLATE_VERSION": "\"0.1.26\""
     },
     "deps": [
       "cmd_parser",
