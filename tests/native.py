@@ -11,6 +11,7 @@ import http.server
 import json
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -558,6 +559,16 @@ def main() -> int:
         write_json(app_manifest, {"name": "consumer_app", **consumer_app})
         write_json(pkg_json.with_name("module.json"), companion)
         run_at(consumer, [str(builder), "test", "--target", "consumer_app"])
+
+        framework_args = ["-framework", "Security", "-framework", "CoreFoundation"]
+        write_json(pkg_json, {**pkg_data, "public": {**pkg_data["public"], "linkFlags": framework_args}})
+        run_at(consumer, [str(builder), "gen", "--target", "consumer_app", "--build-dir", "sdk-link-args"])
+        ninja = (consumer / "sdk-link-args" / "build.ninja").read_text(encoding="utf-8")
+        link_commands = (" ".join(shlex.split(line)) for line in ninja.splitlines() if line.startswith("  argv = "))
+        assert any(" ".join(framework_args) in command for command in link_commands), (
+            "SDK link arguments lost their order"
+        )
+        write_json(pkg_json, pkg_data)
 
         # Manual and imported dependencies can coexist, including in one link.
         manual = consumer / "manual.json"
