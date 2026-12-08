@@ -83,11 +83,20 @@ use a beaker. **Run** is offered for executables runnable on the host.
 The selected preset and platform determine which targets and tests are
 admitted.
 
-In VS Code, **Select Preset** opens a picker containing presets from
-`slate.json` and its includes. **Use Configured Preset** restores the
-`slate.preset` setting or project default. In OpenIDEA, the preset button
-opens the project's **Presets** branch; choose **Project default** to clear
-the override. Both plugins retain selections per project.
+Both plugins retain preset selections per project and read presets from
+`slate.json` and its includes. Plugin builds with hidden-preset support omit
+presets marked `"hidden": true` and presets without a resolved `config`.
+A selectable preset can still inherit settings and features from a hidden base.
+
+In VS Code, **Select Preset** opens the picker. Builds with feature support
+show enabled features, including inherited ones, alongside the resolved
+`config` when it differs from the preset name. **Use Configured Preset**
+restores the `slate.preset` setting or the project default.
+
+In OpenIDEA, the preset button opens the project's **Presets** branch. Choose
+**Project default** to clear the override. Use `slate doctor --preset NAME`
+to check the enabled features for a preset in either editor.
+[Configure optional features](guide.md#enable-optional-features).
 
 The CLI reads the selected project's `.env`. Use an MSVC preset with
 `vsDevCmd`, or start the editor in a matching developer environment.

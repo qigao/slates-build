@@ -1213,6 +1213,103 @@ int main(int argc, char **argv) {
         tool_out = run_at(work, [str(builder), "tool", "list"]).stdout
         assert "targets" in tool_out
 
+        # ---- 14. Optional feature profiles stay orthogonal to config ----
+        features_proj = work / "features"
+        write_json(features_proj / "config" / "native.json", native_cfg)
+        write_text(features_proj / ".env", f"SLATE_TEST_CC={norm(cc)}\n")
+        write_text(features_proj / "modules" / "core" / "core.c", "int core_value(void) { return 1; }\n")
+        write_text(features_proj / "modules" / "core" / "svg.c", "int svg_value(void) { return 2; }\n")
+        write_json(
+            features_proj / "modules" / "core" / "module.json",
+            {
+                "targets": {
+                    "core": {
+                        "kind": "static",
+                        "sources": {"files": ["core.c"]},
+                        "public": {"includeDirs": ["."]},
+                    },
+                    "svg_part": {
+                        "kind": "static",
+                        "when": {"features": ["svg"]},
+                        "sources": {"files": ["svg.c"]},
+                        "private": {"deps": ["core"]},
+                    },
+                    "both_parts": {
+                        "kind": "static",
+                        "when": {"features": ["svg", "vulkan"]},
+                        "sources": {"files": ["svg.c"]},
+                        "private": {"deps": ["svg_part"]},
+                    },
+                }
+            },
+        )
+        write_json(
+            features_proj / "slate.json",
+            {
+                "include": ["config/native.json"],
+                "modules": ["modules/core"],
+                "defaultPreset": "plain",
+                "presets": {
+                    "base": {"hidden": True, "config": "release"},
+                    "abstract": {"options": {}},
+                    "broken-chain": {"inherits": "missing", "config": "release"},
+                    "plain": {"inherits": "base"},
+                    "svg": {"inherits": "plain", "features": ["svg"]},
+                    "svg-vulkan": {"inherits": "svg", "features": ["vulkan"]},
+                    "bad-shape": {"inherits": "plain", "features": "svg"},
+                    "bad-name": {"inherits": "plain", "features": ["not a feature"]},
+                },
+            },
+        )
+
+        def graph_names(preset: str) -> set[str]:
+            out = run_at(
+                features_proj, [str(builder), "graph", "--preset", preset, "--format", "json"]
+            ).stdout
+            return {target["name"] for target in json.loads(out)["targets"]}
+
+        assert graph_names("plain") == {"core"}
+        assert graph_names("svg") == {"core", "svg_part"}
+        assert graph_names("svg-vulkan") == {"core", "svg_part", "both_parts"}
+        run_at(
+            features_proj,
+            [str(builder), "graph", "--preset", "bad-shape"],
+            expect_fail="expected an array",
+        )
+        run_at(
+            features_proj,
+            [str(builder), "graph", "--preset", "bad-name"],
+            expect_fail="invalid feature",
+        )
+        assert "features: svg, vulkan" in run_at(
+            features_proj, [str(builder), "doctor", "--preset", "svg-vulkan"]
+        ).stdout
+        # Hidden presets remain inheritable but are not directly selectable.
+        run_at(
+            features_proj,
+            [str(builder), "graph", "--preset", "base"],
+            expect_fail="is hidden and cannot be selected",
+        )
+        unknown = run_at(
+            features_proj,
+            [str(builder), "graph", "--preset", "absent"],
+            expect_fail="available presets:",
+        )
+        suggestions = set(unknown.stderr.partition("available presets: ")[2].strip().split(", "))
+        assert {"plain", "svg", "svg-vulkan"} <= suggestions
+        assert {"base", "abstract", "broken-chain"}.isdisjoint(suggestions)
+
+        for required in (["svg", "not a feature"], ["not a feature", "svg"]):
+            write_json(
+                features_proj / "modules" / "core" / "module.json",
+                {"name": "malformed", "kind": "header_only", "when": {"features": required}},
+            )
+            run_at(
+                features_proj,
+                [str(builder), "graph", "--preset", "plain"],
+                expect_fail="invalid feature 'not a feature'",
+            )
+
         print("ALL SLATE NATIVE QUALIFICATION TESTS PASSED!")
         return 0
     finally:

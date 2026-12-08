@@ -201,7 +201,7 @@ static void add_tasks(Graph *g, Module *m, const Json *value) {
 }
 
 static bool matches(const Module *m, const Project *p, const Json *when) {
-  check_fields(when, m->manifest, " os arch driver config native ");
+  check_fields(when, m->manifest, " os arch driver config native features feature ");
   for (size_t i = 0; i < json_object_size(when); ++i) {
     const char *field = json_object_key(when, i);
     const Json *expected = json_object_value(when, i);
@@ -210,6 +210,20 @@ static bool matches(const Module *m, const Project *p, const Json *when) {
         failf("{}: when.native must be a boolean", m->manifest);
       if (json_bool(expected) != (m->tools == &p->host || p->native))
         return false;
+      continue;
+    }
+    if (same(field, "features") || same(field, "feature")) {
+      Strings required = {0};
+      if (json_type(expected) == JSON_ARRAY)
+        read_strings(&required, expected, m->manifest);
+      else
+        push(&required, string(expected, m->manifest));
+      for (size_t j = 0; j < required.count; ++j)
+        if (!identifier(required.items[j]))
+          failf("{}: invalid feature '{}'", m->manifest, required.items[j]);
+      for (size_t j = 0; j < required.count; ++j)
+        if (!contains(&p->features, required.items[j]))
+          return false;
       continue;
     }
     const char *actual = same(field, "os")       ? m->tools->os
