@@ -116,6 +116,7 @@ typedef struct {
   Settings environment;
   Settings used_environment;
   Strings env_keys;
+  Strings features;
   Strings preset_styles;
   Strings inputs;
   LibraryPath *libraries;

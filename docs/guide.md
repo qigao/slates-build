@@ -298,6 +298,7 @@ Use `--filter` to select names containing a substring. For a model qualification
 select one registered test and pass its fixture arguments directly, for example
 `slate test --target model_qualification -- fixture/model.json report.json`.
 Use `--accept-exit 2` only when the qualification contract also accepts exit 2.
+
 External script suites belong to `header_only` targets with `test.tool` or
 `test.program`; their native fixtures remain executable or library targets.
 Slate streams process
@@ -360,6 +361,73 @@ and `--accept-exit` require exactly one matching test. Accepting exit 2 is
 appropriate only when that suite defines it as a successful result; launch
 errors, signals, and timeouts still fail. A test's `environment` overrides
 preset `testEnvironment`, which overrides inherited process values.
+
+## Enable optional features
+
+Use `config` for the build configuration, such as `release`, and preset
+`features` for optional capabilities. Features accumulate through `inherits`,
+so several presets can share a configuration while enabling different targets.
+Use `"hidden": true` for a shared base that exists only for inheritance.
+
+Use the same `presets/NativeToolchains.json` and toolchain environment as in
+the project setup above. Save this as `slate.json`.
+
+```json
+{
+  "include": ["presets/NativeToolchains.json"],
+  "modules": ["modules/render"],
+  "defaultPreset": "release",
+  "presets": {
+    "optimized": { "hidden": true, "options": { "optimization": "speed" } },
+    "release": { "inherits": "optimized", "config": "release" },
+    "vulkan": { "inherits": "release", "features": ["vulkan"] },
+    "vulkan-shader": { "inherits": "vulkan", "features": ["shader"] }
+  }
+}
+```
+
+Save this as `modules/render/module.json`. The header-only targets let you
+inspect the graph without needing a Vulkan SDK.
+
+```json
+{
+  "targets": {
+    "render_core": { "kind": "header_only" },
+    "vulkan_renderer": {
+      "kind": "header_only",
+      "when": { "features": "vulkan" },
+      "public": { "deps": ["render_core"] }
+    },
+    "vulkan_material": {
+      "kind": "header_only",
+      "when": { "features": ["vulkan", "shader"] },
+      "public": { "deps": ["vulkan_renderer"] }
+    }
+  }
+}
+```
+
+```sh
+slate graph --preset release --format json
+slate graph --preset vulkan --format json
+slate graph --preset vulkan-shader --format json
+slate doctor --preset vulkan-shader
+```
+
+The `release` graph contains `render_core`. The `vulkan` graph adds
+`vulkan_renderer`, and `vulkan-shader` adds `vulkan_material`. Its `doctor`
+output lists `vulkan, shader` as enabled features. `when.features` accepts a
+single name or a list that requires every named feature.
+
+A dependency on a feature-gated target must be active only when that target
+is available. In this example, `vulkan_material` requires `vulkan`, so its
+dependency on `vulkan_renderer` is always present when the material is enabled.
+If a dependency points to a target the preset excludes, Slate reports
+`references missing target`.
+
+Selecting `optimized` with `--preset` or `defaultPreset` fails because it is
+hidden. Slate suggests visible presets with a resolved `config`.
+[Choose a preset in your editor](editors.md#choose-a-preset-and-use-row-actions).
 
 ## Select a platform and compiler
 

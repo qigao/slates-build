@@ -236,7 +236,9 @@ Toolchain = record {
 
 Preset = record {
   "inherits"?: Identifier;
+  "hidden"?: Boolean;
   "config"?: Identifier;
+  "features"?: list(Identifier);
   "targetPlatform"?: Identifier;
   "toolchain"?: Identifier; "hostToolchain"?: Identifier;
   "vsDevCmd"?: Value;
@@ -286,9 +288,17 @@ Defines = map(String, String | null) ;
   manifest path once and rejects distinct manifests that declare the same
   target name.
 - The selected preset must resolve to a `config` after inheritance. Preset
-  inheritance applies base settings first. Styles apply their base styles first.
-  The module layers project options, preset styles, module styles, module
-  settings, and matching variants in that order.
+  inheritance applies base settings first. `features` is an array of
+  case-sensitive identifiers. Slate adds features from each preset in the
+  inheritance chain, base first, and keeps the first occurrence of each name.
+  An empty `features` array retains inherited features.
+- A preset with `"hidden": true` can be used through `inherits`. Each child
+  controls its own visibility. Selecting a hidden preset with `--preset` or
+  `defaultPreset` fails. Diagnostics for hidden and unknown presets suggest
+  visible presets whose inheritance chain resolves to a valid `config`.
+- Styles apply their base styles first. The module layers project options,
+  preset styles, module styles, module settings, and matching variants in
+  that order.
 - A platform lists candidates in preference order. A pinned toolchain must
   occur in that list. Native auto-selection needs a unique OS and architecture
   match. A cross build also needs a native platform for host tools.
@@ -417,9 +427,11 @@ Variant = record {
 
 When = record {
   "os"?: Choice; "arch"?: Choice; "driver"?: Choice; "config"?: Choice;
+  "features"?: FeatureChoice; "feature"?: FeatureChoice;
   "native"?: Boolean;
 };
-Choice = String | list(String) ;
+Choice        = String | list(String) ;
+FeatureChoice = Identifier | list(Identifier) ;
 
 FileGroup = record {
   "files": list(FilePattern);
@@ -465,7 +477,12 @@ access to particular consumers. Direct use of a dependency requires
 visibility.
 Normal link and runtime dependencies stay within the same toolchain role.
 
-`when` matches every listed field. An array is an OR within that field.
+Every listed `when` field must match. For `os`, `arch`, `driver`, and `config`,
+an array matches when any entry matches. `features` matches when the preset
+enables every listed feature. The single name `"features": "vulkan"` checks
+for `vulkan`, and `"features": ["vulkan", "shader"]` requires both names. An empty
+feature array places no requirement on the preset. `feature` is an alias for
+`features`. These conditions apply to targets and their variants.
 `native` matches any host-role module or a target-role module in a native
 build. Variants apply in list order. A source-producing kind needs a nonempty
 selected source list. Header-only and provider targets have no compiled sources.

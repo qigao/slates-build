@@ -6,6 +6,7 @@
 #include <string.h>
 
 static const char project_manifest[] = "slate.json";
+static const size_t preset_inheritance_limit = 128;
 
 static bool env_key(vstr name) {
   if (!name.len ||
@@ -224,21 +225,68 @@ const char *expand_env(Project *p, const char *text, const char *where,
   return contents(&out);
 }
 
+static bool preset_hidden(const Json *preset) {
+  const Json *hidden = member(preset, "hidden");
+  return hidden && json_type(hidden) == JSON_BOOL && json_bool(hidden);
+}
+
+static bool preset_has_config(const Json *presets, const Json *preset) {
+  const Json *config = NULL;
+  for (size_t depth = 0; depth < preset_inheritance_limit; ++depth) {
+    if (!preset || json_type(preset) != JSON_OBJECT)
+      return false;
+    if (!config)
+      config = member(preset, "config");
+    const Json *inherits = member(preset, "inherits");
+    if (!inherits) {
+      const char *name = config && json_type(config) == JSON_STRING
+                             ? json_string(config) : NULL;
+      return identifier(name) && strlen(name) == json_string_len(config);
+    }
+    if (json_type(inherits) != JSON_STRING)
+      return false;
+    const char *base = json_string(inherits);
+    if (!base || strlen(base) != json_string_len(inherits))
+      return false;
+    preset = member(presets, base);
+  }
+  return false;
+}
+
+static const char *visible_presets(const Json *presets) {
+  Text list = {0};
+  for (size_t i = 0; i < json_object_size(presets); ++i) {
+    const Json *preset = json_object_value(presets, i);
+    if (preset_hidden(preset) || !preset_has_config(presets, preset))
+      continue;
+    if (list.length)
+      append(&list, ", ");
+    append(&list, json_object_key(presets, i));
+  }
+  return contents(&list);
+}
+
 static void apply_preset(Project *p, const Json *presets, const char *name,
                          Strings *stack) {
   if (contains(stack, name))
     failf("preset inheritance cycle at {}", name);
-  if (stack->count >= 128)
+  if (stack->count >= preset_inheritance_limit)
     fail("preset inheritance is too deep");
   const Json *preset = member(presets, name);
-  if (!preset)
-    failf("unknown preset '{}'", name);
+  if (!preset) {
+    const char *available = visible_presets(presets);
+    failf("unknown preset '{}'; available presets: {}", name,
+          *available ? available : "(none)");
+  }
   const char *origin = format_string("preset:{}", name);
   check_fields(
       preset, origin,
-      " inherits config targetPlatform toolchain hostToolchain vsDevCmd "
+      " inherits hidden config features targetPlatform toolchain hostToolchain vsDevCmd "
       "buildDir cStd cxxStd templateDir linkPoolDepth compilePoolDepth sourceRevision options defines styles "
       "packages flags tests testEnvironment ");
+  const Json *hidden = member(preset, "hidden");
+  if (hidden && json_type(hidden) != JSON_BOOL)
+    failf("{}: hidden must be a boolean", origin);
   const char *base = optional_string(member(preset, "inherits"), origin);
   if (base) {
     push(stack, name);
@@ -248,6 +296,25 @@ static void apply_preset(Project *p, const Json *presets, const char *name,
   for (size_t i = 0; i < json_object_size(preset); ++i) {
     const char *key = json_object_key(preset, i);
     const Json *value = json_object_value(preset, i);
+    if (same(key, "features")) {
+      // Features accumulate along `inherits` so a preset only adds its own.
+      Strings merged = {0}, names = {0};
+      read_strings(&names, get(&p->fields, "features"), origin);
+      for (size_t j = 0; j < names.count; ++j)
+        unique(&merged, names.items[j]);
+      names = (Strings){0};
+      read_strings(&names, value, origin);
+      for (size_t j = 0; j < names.count; ++j) {
+        if (!identifier(names.items[j]))
+          failf("{}: invalid feature '{}'", origin, names.items[j]);
+        unique(&merged, names.items[j]);
+      }
+      Json *features = json_create_array();
+      for (size_t j = 0; j < merged.count; ++j)
+        json_add(features, json_create_string(merged.items[j]));
+      put(&p->fields, key, own(features), origin);
+      continue;
+    }
     put(&p->fields, key, value, origin);
   }
   overlay(&p->options, member(preset, "options"), origin);
@@ -615,11 +682,21 @@ Project load_project(const Request *request) {
     fail("choose a preset with --preset or set defaultPreset");
   const Json *presets = member(p.manifest, "presets");
   object(presets, "presets");
+  const Json *selected = member(presets, p.name);
+  if (selected && preset_hidden(selected)) {
+    const char *available = visible_presets(presets);
+    failf("preset '{}' is hidden and cannot be selected; choose one of: {}",
+          p.name, *available ? available : "(none)");
+  }
   apply_preset(&p, presets, p.name, &stack);
   p.config = string(get(&p.fields, "config"),
                     format_string("presets.{}.config", p.name));
   if (!identifier(p.config))
     failf("invalid config '{}'", p.config);
+  read_strings(&p.features, get(&p.fields, "features"), "features");
+  for (size_t i = 0; i < p.features.count; ++i)
+    if (!identifier(p.features.items[i]))
+      failf("invalid feature '{}'", p.features.items[i]);
   p.styles = member(p.manifest, "styles");
   const Json *platforms = member(p.manifest, "platforms");
   object(platforms, "platforms");
@@ -677,6 +754,15 @@ Project load_project(const Request *request) {
 
 void print_project(const Project *p) {
   print_line("preset: {} ({})", p->name, p->config);
+  if (p->features.count) {
+    Text list = {0};
+    for (size_t i = 0; i < p->features.count; ++i) {
+      if (i)
+        append(&list, ", ");
+      append(&list, p->features.items[i]);
+    }
+    print_line("features: {}", contents(&list));
+  }
   print_line("target: {} / {} ({})", p->target.platform, p->target.id,
              p->target.cc);
   if (!same(p->target.id, p->host.id) ||
