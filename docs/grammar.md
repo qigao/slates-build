@@ -92,11 +92,11 @@ target's `preTasks`. `taskInputs` and `taskOutputs` list the resolved file paths
 for tasks owned by the target. A target filter limits the result to the selected
 graph.
 Without a filter, the JSON includes every admitted target.
-`testName` is the declared test name or `null`. `runnable` identifies
-host-runnable executable targets; `test` identifies host-runnable declared
-tests, including external runners that have no executable artifact of their
-own. Editors use `folder` for the module hierarchy and keep the containing
-project's command root separate. See the [editor guide](editors.md).
+`testName` is the declared test name or `null`. Editors use `runnable`
+for the Run action on ordinary host-runnable executables and `test` for the
+Test action on registered host-runnable tests. A test-only executable
+advertises the Test action. Editors use `folder` for the module hierarchy and
+keep the containing project's command root separate. See the [editor guide](editors.md).
 
 `test` enables test targets and applies the same project and target selectors
 as `build`. `--filter` matches a case-sensitive substring of the test name.
@@ -356,6 +356,7 @@ ModuleManifest = (ModuleRecord | record { "$schema"?: String; }) + ManifestField
 ManifestFields = Groups + record { "include"?: list(Path); "modules"?: list(Path); } ;
 Groups = record {
   "targets"?: map(Identifier, NamedTarget);
+  "tests"?: map(Identifier, TestEntry);
   "forEach"?: list(FileGroup);
 };
 NamedTarget = (ModuleRecord without the "name" field)
@@ -437,7 +438,8 @@ FileGroup = record {
   "files": list(FilePattern);
   "exclude"?: list(FilePattern);
   "namePrefix"?: String;
-  "target": FileTarget;
+  "target"?: FileTarget;
+  "test"?: TestEntry;
 };
 FileTarget = ModuleRecord without the "name" field ;
 FilePattern = String ;
@@ -454,11 +456,14 @@ Included files keep their own relative paths. Graphs group targets outside
 the project root under `external`. Ninja tracks every loaded manifest for
 regeneration.
 
-The top-level manifest can combine a direct module with `targets` and
-`forEach`. The direct module uses its `name` or the manifest directory's
-basename by default. Each `targets` entry uses its map key as its name.
+The top-level manifest can combine a direct module with `targets`, `tests`,
+and `forEach`. The direct module uses its `name` or the manifest directory's
+basename by default. Each `targets` and `tests` entry uses its map key as its
+graph name. The keys share a namespace.
 The parser accepts and ignores nested `targets` and `forEach` in named
-entries. A `forEach.target` declares one target with a derived name.
+entries. Each `forEach` group specifies one of `target` or `test`.
+A `forEach.test` builds a native test for each matching source and uses the
+same filename-based naming rules as `forEach.target`.
 `files` requires at least one
 literal filename or local case-sensitive `*` pattern. Each literal in
 `files` must exist. Hidden files and nested paths are outside the match set.
@@ -688,6 +693,13 @@ Test = record {
   "environment"?: list(String);
   "labels"?: list(String);
 };
+TestEntry = Test + record {
+  "when"?: When; "toolchainRole"?: "target" | "host";
+  "extends"?: list(Identifier); "sources"?: Sources;
+  "private"?: Usage; "options"?: Options; "variants"?: list(Variant);
+  "runtimeDeps"?: list(TargetName); "runtimeBins"?: list(Path);
+  "preTasks"?: list(Task); "ninjaRules"?: NinjaRules;
+};
 ```
 
 - Each task requires exactly one of `builtin`, `tool`, or `program`. A
@@ -700,8 +712,8 @@ Test = record {
   `envPrepend`, and `envAppend` (using the host path-list separator `;` on
   Windows and `:` on POSIX; entries in `envPrepend` preserve list order at the
   front of the variable). For `preTasks`, Slate invokes the tool through
-  `slate env`; for `test.tool`, Slate merges tool environment settings before
-  preset `testEnvironment` and `test.environment`. A task's own `program`
+  `slate env`. For a test runner, Slate merges tool environment settings
+  before preset `testEnvironment` and the test's `environment`. A task's own `program`
   resolves relative to the module or through `PATH`.
 - Outputs are nonempty, unique across producers, and strictly inside
   `buildDir`. A builtin declares one output. `copy` and `copy_if_different`
@@ -711,8 +723,10 @@ Test = record {
 - Module task builtins are `copy`, `copy_if_different`, and `mustache`. The
   generator's Jinja templates render the Ninja graph, naming policy, and build
   arguments.
-- A test belongs to an executable, or to a `header_only` target with an
-  explicit `program` or `tool`. These runner fields are mutually exclusive.
+- Declare tests in the manifest's `tests` collection or a `forEach.test`
+  group. A test entry either builds its own executable from sources or
+  specifies an external `program` or `tool`. Existing manifests with inline
+  `test` declarations continue to load.
   `tool` resolves like a task tool and prepends its common arguments. Use
   `${artifact:TARGET}` as a complete program or argument to refer to a native
   fixture before it is built; Slate records the runtime dependency.
@@ -727,9 +741,10 @@ Test = record {
   `NAME=value` strings. The default
   working directory is the build directory and the default program is the
   module artifact.
-- `testOnly` controls test admission. When omitted, an executable with a
-  `test` declaration is treated as test-only. `--tests` enables test targets.
-  `slate test` runs only host-runnable tests.
+- Entries in `tests` and tests generated by `forEach.test` are admitted only
+  when tests are enabled. `testOnly` controls admission of other targets.
+  A target with a legacy inline `test` defaults to test-only.
+  `--tests` enables test targets. `slate test` runs only host-runnable tests.
 - Arguments after `slate test ... --` append to the declared arguments.
   Forwarded arguments and `--accept-exit N` require exactly one matching
   test. `--accept-exit` additionally accepts that nonnegative exit code;

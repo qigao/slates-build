@@ -199,16 +199,16 @@ Use a top-level `forEach` array to declare a group of targets with the same sett
 
 Declare generated sources and headers in `preTasks`. Each task names one `program` (an installed host executable), one `tool` (an executable target name), or one `builtin` (`copy` or `mustache`). Use `args` for the executable's arguments and list every file dependency in `inputs`. A producer's `outputs` must be inside the build directory. Ninja orders tasks through matching input and output paths and tracks the executable as an input. Task paths and arguments support `$root`, `$moduledir`, `$builddir`, `$target`, and `${env:NAME}`. The `copy` builtin takes one input and produces one output.
 
-Add `"test": { "name": "suite.case", "timeout": 30 }` to an executable manifest. Use `name` to set the full test name, or `namePrefix` to prepend a prefix to the target name. With both fields omitted, the test uses the target name. Optional fields include `timeout` in seconds, `workingDirectory` relative to the module, `environment` as an array of `NAME=value` strings, and `labels` as an array of strings.
+Declare tests in a module's `tests` collection alongside `targets`. A test can build its own executable from `sources` or invoke an external `program` or `tool`. Use `forEach.test` to apply common settings to multiple test files. Optional fields include `timeout` in seconds, `workingDirectory` relative to the module, `environment` as an array of `NAME=value` strings, and `labels` as an array of strings.
 
 ```sh
 slate test --list
 slate test --preset debug --filter suite.
 ```
 
-`slate test` enables test targets, builds the matching targets with Ninja, and runs them directly. Use `--label` to select an exact label. Slate runs the module executable by default. Set `test.program` and `test.args` to use a wrapper. Arguments support task path substitutions, including `$target` for the module artifact.
+`slate test` enables tests, builds their prerequisites with Ninja, and runs the selected tests. Use `--label` to select an exact label. A runner can refer to a fixture executable through `${artifact:NAME}`.
 
-Native builds include test targets by default. Cross builds can include them with `--tests` or `"tests": true` in a preset. `slate test` runs host-role tests when cross-compiling. Use `testOnly: true` for a test helper target, or `testOnly: false` for a regular tool that also declares a test. Host tool paths can use `${host:rid}` (such as `windows-x64`) and `${host:exe}` (the host executable suffix) in the manifest or an environment default.
+Native builds include tests by default. Cross builds can include them with `--tests` or `"tests": true` in a preset. `slate test` runs host-role tests when cross-compiling. Use `testOnly: true` for helper targets that are used only by tests. Host tool paths can use `${host:rid}` (such as `windows-x64`) and `${host:exe}` (the host executable suffix) in the manifest or an environment default.
 
 ## Maintain the documentation website
 

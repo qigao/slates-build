@@ -271,10 +271,15 @@ static inline int twice(int value) { return 2 * value; }
 
 ```json
 {
-  "kind": "executable",
-  "sources": { "files": ["main.c"] },
-  "private": { "deps": ["arith"] },
-  "test": { "name": "arith.check", "timeout": 10, "labels": ["smoke"] }
+  "tests": {
+    "check": {
+      "sources": { "files": ["main.c"] },
+      "private": { "deps": ["arith"] },
+      "name": "arith.check",
+      "timeout": 10,
+      "labels": ["smoke"]
+    }
+  }
 }
 ```
 
@@ -299,18 +304,18 @@ select one registered test and pass its fixture arguments directly, for example
 `slate test --target model_qualification -- fixture/model.json report.json`.
 Use `--accept-exit 2` only when the qualification contract also accepts exit 2.
 
-External script suites belong to `header_only` targets with `test.tool` or
-`test.program`; their native fixtures remain executable or library targets.
-Slate streams process
-output, prints a result for every matching test, and returns a failure status
-if any test fails or the selection is empty. A declared `test.program` runs as
-the test command. Add `"$target"` to `test.args` when that command needs the
-built executable's path.
+An external suite in `tests` uses `tool` or `program`. Reference native
+fixture artifacts with `${artifact:NAME}`. Slate streams process output,
+prints a result for every matching test, and returns a failure status if any
+test fails or the selection is empty.
+
+Use `forEach.test` to apply common dependencies and labels to a group of
+native test sources.
 
 ### Run an external test suite
 
-Keep a script suite in a `header_only` target with an explicit test runner.
-For example, declare Python as a host tool in `slate.json`.
+Declare a script suite in `tests` with its runner. For example, declare
+Python as a host tool in `slate.json`.
 
 ```json
 "tools": {
@@ -328,16 +333,15 @@ receives the fixture executable's path and any forwarded arguments.
     "fixture": {
       "kind": "executable",
       "sources": { "files": ["fixture.c"] }
-    },
+    }
+  },
+  "tests": {
     "suite": {
-      "kind": "header_only",
-      "test": {
-        "tool": "python",
-        "args": ["$moduledir/verify.py", "${artifact:fixture}"],
-        "workingDirectory": "$root",
-        "environment": ["SUITE_MODE=qualification"],
-        "labels": ["qualification"]
-      }
+      "tool": "python",
+      "args": ["$moduledir/verify.py", "${artifact:fixture}"],
+      "workingDirectory": "$root",
+      "environment": ["SUITE_MODE=qualification"],
+      "labels": ["qualification"]
     }
   }
 }
@@ -353,13 +357,13 @@ slate test --target suite --accept-exit 2 -- fixture/model.json report.json
 dependency, so Ninja builds the fixture before the runner starts.
 Here `workingDirectory` makes the forwarded model and report paths relative
 to the project root. The default working directory is the build directory.
-`test.tool` can also name a host-runnable executable target. Use `test.program`
+`tool` can also name a host-runnable executable target. Use `program`
 for a direct executable path; `tool` and `program` are mutually exclusive.
 
 Arguments after `--` append to the declared arguments. Forwarded arguments
-and `--accept-exit` require exactly one matching test. Accepting exit 2 is
-appropriate only when that suite defines it as a successful result; launch
-errors, signals, and timeouts still fail. A test's `environment` overrides
+and `--accept-exit` require exactly one matching test. Use exit 2 if the
+suite defines it as a successful result. Launch errors, signals, and
+timeouts still fail. A test's `environment` overrides
 preset `testEnvironment`, which overrides inherited process values.
 
 ## Enable optional features

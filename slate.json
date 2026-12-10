@@ -3,7 +3,7 @@
     "apps/presets/NativeToolchains.json",
     "apps/presets/DefaultPreset.json"
   ],
-  "version": "0.1.27",
+  "version": "0.1.28",
   "env": [
     "SALTS_BASE_ROOT",
     "SALTS_UTILS_ROOT",

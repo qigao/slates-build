@@ -374,6 +374,8 @@ static void append_module(Graph *g, Module *m) {
   g->modules[g->count++] = m;
 }
 
+#define TEST_FIELDS " name namePrefix program tool args timeout workingDirectory environment labels "
+
 static void check_provider_forms(const Json *data, const char *name) {
   const Json *variants = member(data, "variants");
   if (variants)
@@ -415,7 +417,7 @@ static void check_provider_forms(const Json *data, const char *name) {
   if (!first || member(first, "root"))
     return;
   check_fields(data, name,
-               " $schema include modules targets forEach name visibility "
+               " $schema include modules targets tests forEach name visibility "
                "toolchainRole testOnly when variants provider install ");
   if (member(data, "install"))
     check_fields(member(data, "install"), name, " ");
@@ -431,10 +433,10 @@ static void add_module(Graph *g, Settings *declared, const char *file,
       data, file,
       " $schema include modules name kind visibility toolchainRole extends sources "
       "private public options variants runtimeDeps runtimeBins preTasks targets test "
-      "outputPrefix forEach when testOnly ninjaRules install provider ");
+      "outputPrefix forEach tests when testOnly ninjaRules install provider ");
   if (!direct && (member(data, "name") || member(data, "include") ||
-                  member(data, "modules")))
-    failf("{}: name, include and modules belong at the top level of the manifest",
+                  member(data, "modules") || member(data, "tests")))
+    failf("{}: name, include, modules and tests belong at the top level of the manifest",
           file);
   const char *name = declare_target(declared, file, data, default_name);
   check_provider_forms(data, name);
@@ -469,9 +471,7 @@ static void add_module(Graph *g, Settings *declared, const char *file,
   init_artifact(p, m, name, prefix, same(type, "cmeta_plugin"));
   const Json *test = p->tests ? member(data, "test") : NULL;
   if (test) {
-    check_fields(test, name,
-                 " name namePrefix program tool args timeout workingDirectory "
-                 "environment labels ");
+    check_fields(test, name, TEST_FIELDS);
     m->test_name = optional_string(member(test, "name"), name);
     const char *test_prefix =
         optional_string(member(test, "namePrefix"), name);
@@ -599,6 +599,36 @@ static void add_module(Graph *g, Settings *declared, const char *file,
   append_module(g, m);
 }
 
+static void add_test(Graph *g, Settings *declared, const char *file,
+                     const char *name, const Json *data,
+                     const char *matched_source) {
+  const char *where = format_string("{}.tests.{}", file, name);
+  check_fields(data, where,
+               TEST_FIELDS "when toolchainRole extends sources private options "
+                           "variants runtimeDeps runtimeBins preTasks ninjaRules ");
+  const Json *program = member(data, "program");
+  const Json *tool = member(data, "tool");
+  const bool native = matched_source || member(data, "sources");
+  const bool runner = program || tool;
+  if (program && tool)
+    failf("{}: program and tool are mutually exclusive", where);
+  if (native == runner)
+    failf("{}: declare either sources or a program/tool", where);
+
+  // Keep test entries independent of declared targets in the manifest.
+  // Use the existing graph node and runner for dependency resolution.
+  Json *node = own(json_create_object());
+  Json *test = json_create_object();
+  json_set(node, "test", test);
+  json_set(node, "kind", json_create_string(native ? "executable" : "header_only"));
+  for (size_t i = 0; i < json_object_size(data); ++i) {
+    const char *key = json_object_key(data, i);
+    const bool test_field = strstr(TEST_FIELDS, format_string(" {} ", key)) != NULL;
+    json_set(test_field ? test : node, key, json_clone(json_object_value(data, i)));
+  }
+  add_module(g, declared, file, name, node, matched_source, false);
+}
+
 static bool matches_files(const Strings *patterns, const char *name) {
   for (size_t i = 0; i < patterns->count; ++i)
     if (filename_matches(patterns->items[i], name))
@@ -631,7 +661,7 @@ static void add_matching_targets(Graph *g, Settings *declared, const char *file,
   }
   for (size_t i = 0; i < json_array_size(groups); ++i) {
     const Json *group = json_array_get(groups, i);
-    check_fields(group, file, " files exclude namePrefix target ");
+    check_fields(group, file, " files exclude namePrefix target test ");
     Strings patterns = {0}, excluded = {0};
     read_file_patterns(&patterns, member(group, "files"), file);
     read_file_patterns(&excluded, member(group, "exclude"), file);
@@ -643,13 +673,18 @@ static void add_matching_targets(Graph *g, Settings *declared, const char *file,
         failf("{}: forEach source does not exist: {}", file, pattern);
     }
     const char *prefix = optional_string(member(group, "namePrefix"), file);
+    const Json *test = member(group, "test");
     const Json *target = member(group, "target");
+    if ((target != NULL) == (test != NULL))
+      failf("{}: forEach requires exactly one of target or test", file);
+    if (test)
+      target = test;
     object(target, file);
     if (member(target, "name") || member(target, "targets") ||
-        member(target, "forEach") || member(target, "include") ||
-        member(target, "modules"))
-      failf("{}: forEach.target declares a single target with a derived name",
-            file);
+        member(target, "forEach") || member(target, "tests") ||
+        member(target, "include") || member(target, "modules"))
+      failf("{}: forEach.{} declares a single entry with a derived name", file,
+            test ? "test" : "target");
     for (size_t j = 0; j < files.count; ++j) {
       const char *name = files.items[j];
       if (!matches_files(&patterns, name) || matches_files(&excluded, name))
@@ -662,8 +697,11 @@ static void add_matching_targets(Graph *g, Settings *declared, const char *file,
       if (!identifier(target_name))
         failf("{}: invalid forEach target name '{}' from '{}'", file,
               target_name, name);
-      add_module(g, declared, file, target_name, target, path(dir, name),
-                 false);
+      if (test)
+        add_test(g, declared, file, target_name, test, path(dir, name));
+      else
+        add_module(g, declared, file, target_name, target, path(dir, name),
+                   false);
     }
   }
 }
@@ -758,11 +796,12 @@ void load_modules(Graph *g) {
       continue;
     }
     const Json *targets = member(data, "targets");
+    const Json *tests = member(data, "tests");
     const Json *for_each = member(data, "forEach");
     if (member(data, "kind") || member(data, "provider") || member(data, "variants"))
       add_module(g, &declared, file, filename(parent(file)), data, NULL, true);
     else
-      check_fields(data, file, " $schema include modules targets forEach ");
+      check_fields(data, file, " $schema include modules targets tests forEach ");
     if (targets) {
       object(targets, file);
       for (size_t j = 0; j < json_object_size(targets); ++j) {
@@ -772,6 +811,12 @@ void load_modules(Graph *g) {
         add_module(g, &declared, file, name, json_object_value(targets, j),
                    NULL, false);
       }
+    }
+    if (tests) {
+      object(tests, file);
+      for (size_t j = 0; j < json_object_size(tests); ++j)
+        add_test(g, &declared, file, json_object_key(tests, j),
+                 json_object_value(tests, j), NULL);
     }
     if (for_each)
       add_matching_targets(g, &declared, file, for_each);

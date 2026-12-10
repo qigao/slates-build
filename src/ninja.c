@@ -1037,6 +1037,24 @@ static void regeneration(NinjaEdges *edges, const Project *p) {
   check->run = edge_value(command(&args));
 }
 
+static bool same_toolchain_identity(const char *before, const char *after) {
+  if (same(before, after))
+    return true;
+#ifdef _WIN32
+  if (before && after) {
+    if (starts(before, "//?/") && starts(after, "//?/")) {
+      before += 4;
+      after += 4;
+    }
+    // Older build directories recorded tool paths with uppercase drives.
+    return *after >= 'a' && *after <= 'z' &&
+           *before == *after + ('A' - 'a') && after[1] == ':' &&
+           after[2] == '/' && same(before + 1, after + 1);
+  }
+#endif
+  return false;
+}
+
 static void check_identity(const Project *p, bool publish) {
   const char *file = path(p->build_dir, "toolchains.json");
   Json *identity = own(json_create_object());
@@ -1062,7 +1080,8 @@ static void check_identity(const Project *p, bool publish) {
                  *after = member(identity, names[i]);
       for (size_t j = 0; j < json_object_size(after); ++j) {
         const char *key = json_object_key(after, j);
-        if (!same(json_get_string(before, key), json_get_string(after, key)))
+        if (!same_toolchain_identity(json_get_string(before, key),
+                                     json_get_string(after, key)))
           failf("{}: {} toolchain identity changed; use a fresh --build-dir",
                 p->build_dir, names[i]);
       }

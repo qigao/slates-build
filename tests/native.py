@@ -382,6 +382,100 @@ def main() -> int:
             expect_fail="exit 7",
         )
 
+        # Standalone tests can compile sources or run a fixture by name.
+        app_manifest = work / "apps" / "test" / "module.json"
+        app_config = json.loads(app_manifest.read_text(encoding="utf-8"))
+        write_json(app_manifest, {**app_config, "include": ["standalone.json"]})
+        standalone = app_manifest.with_name("standalone.json")
+        write_text(standalone.with_name("standalone_unit.c"), "int main(void) { return 0; }\n")
+        write_text(
+            standalone.with_name("peer_fixture.c"),
+            "#include <stdio.h>\n"
+            "int main(int argc, char **argv) {\n"
+            "  if (argc != 2) return 1;\n"
+            '  FILE *file = fopen(argv[1], "rb");\n'
+            "  if (!file) return 2;\n"
+            "  const int first = fgetc(file);\n"
+            "  fclose(file);\n"
+            "  return first == 'x' ? 0 : 3;\n"
+            "}\n",
+        )
+        write_text(standalone.with_name("peer_asset.txt"), "x\n")
+        standalone_config = {
+            "targets": {
+                "peer_fixture": {
+                    "kind": "executable",
+                    "sources": {"files": ["peer_fixture.c"]},
+                    "preTasks": [{
+                        "name": "stage_peer_asset",
+                        "builtin": "copy_if_different",
+                        "inputs": ["peer_asset.txt"],
+                        "outputs": ["$builddir/peer_asset.txt"],
+                    }],
+                }
+            },
+            "tests": {
+                "peer_native": {
+                    "sources": {"files": ["standalone_unit.c"]},
+                    "labels": ["standalone"],
+                },
+                "peer_runner": {
+                    "tool": "peer_fixture",
+                    "args": ["$builddir/peer_asset.txt"],
+                    "labels": ["standalone"],
+                },
+            },
+            "forEach": [{
+                "files": ["standalone_unit.c"],
+                "namePrefix": "loop_",
+                "test": {"labels": ["standalone"]},
+            }],
+        }
+        write_json(standalone, standalone_config)
+        graph = run_at(work, [str(builder), "graph", "--format", "json", "--tests"])
+        discovered = {item["name"]: item for item in json.loads(graph.stdout)["targets"]}
+        assert discovered["peer_fixture"]["runnable"] is True
+        assert discovered["peer_fixture"]["test"] is False
+        for name in ("peer_native", "peer_runner", "loop_standalone_unit", "test_app"):
+            assert discovered[name]["runnable"] is False
+            assert discovered[name]["test"] is True
+        disabled = run_at(
+            work, [str(builder), "graph", "--format", "json", "--preset", "no-tests"]
+        )
+        disabled_targets = {item["name"]: item for item in json.loads(disabled.stdout)["targets"]}
+        assert disabled_targets["peer_fixture"]["test"] is False
+        assert {"peer_native", "peer_runner", "loop_standalone_unit"}.isdisjoint(disabled_targets)
+        run_at(
+            work, [str(builder), "test", "--target", "peer_runner", "--build-dir", "peer-build"]
+        )
+        standalone_out = run_at(work, [str(builder), "test", "--label", "standalone"])
+        for name in ("peer_native", "peer_runner", "loop_standalone_unit"):
+            assert f"PASS {name}" in standalone_out.stdout
+        if host_os == "windows" and work.drive.endswith(":"):
+            root = norm(work)
+            test_args = [str(builder), "test", "--target", "peer_native"]
+            uppercase_root = root[0].upper() + root[1:]
+            lowercase_root = root[0].lower() + root[1:]
+            run_at(work, [*test_args, "--root", uppercase_root, "--build-dir", f"{uppercase_root}/drive-case"])
+            identity_path = work / "drive-case" / "toolchains.json"
+            recorded = json.loads(identity_path.read_text(encoding="utf-8"))
+            for role in recorded.values():
+                for tool in ("cc", "cxx", "ar", "ld"):
+                    if role[tool][1:3] == ":/":
+                        role[tool] = role[tool][0].upper() + role[tool][1:]
+            write_json(identity_path, recorded)
+            drive_out = run_at(
+                work,
+                [*test_args, "--root", lowercase_root, "--build-dir", f"{lowercase_root}/drive-case"],
+            )
+            assert "ninja: no work to do." in drive_out.stdout
+        write_json(standalone, {
+            **standalone_config,
+            "tests": {"bad_test": {"sources": {"files": ["standalone_unit.c"]}, "test": {}}},
+        })
+        run_at(work, [str(builder), "graph"], expect_fail="unsupported field 'test'")
+        write_json(app_manifest, app_config)
+
         # Install + SDK pkg.json/.pc export + consumption
         stage = work / "stage-sdk"
         run_at(
@@ -716,6 +810,12 @@ def main() -> int:
             'int main(void) { return adapter_value() == 34 ? 0 : 1; }\n',
         )
         run_at(consumer, test_sdk, env=env)
+        consumer_graph = run_at(consumer, [str(builder), "graph", "--format", "json", "--tests"], env=env)
+        consumer_node = next(
+            node for node in json.loads(consumer_graph.stdout)["targets"] if node["name"] == "consumer_app"
+        )
+        assert consumer_node["runnable"] is True
+        assert consumer_node["test"] is True
         app_stage = consumer / "installed app"
         run_at(
             consumer,

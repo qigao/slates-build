@@ -488,11 +488,14 @@ static char *utf8(const wchar_t *name) {
     fail("cannot convert Windows path");
   return result;
 }
-static char *slash(char *name) {
+static char *normalize_windows_path(char *name) {
   const char *end = name + strlen(name);
   for (const char *sep = scan_char(name, end, '\\'); sep;
        sep = scan_char(sep + 1, end, '\\'))
     name[sep - name] = '/';
+  char *drive = starts(name, "//?/") ? name + 4 : name;
+  if (*drive >= 'A' && *drive <= 'Z' && drive[1] == ':' && drive[2] == '/')
+    *drive += 'a' - 'A';
   return name;
 }
 #endif
@@ -593,7 +596,7 @@ const char *path(const char *base, const char *name) {
   wchar_t *result = take((size_t)length * sizeof(*result));
   if (!GetFullPathNameW(input, length, result, NULL))
     failf("cannot resolve '{}'", name);
-  return slash(utf8(result));
+  return normalize_windows_path(utf8(result));
 #else
   char *result = take(strlen(name) + 2);
   size_t used = 1;
@@ -672,7 +675,7 @@ const char *cwd(void) {
   wchar_t *name = take((size_t)n * sizeof(*name));
   if (!GetCurrentDirectoryW(n, name))
     fail("cannot get working directory");
-  return slash(utf8(name));
+  return normalize_windows_path(utf8(name));
 #else
   size_t n = 4096;
   for (;;) {
@@ -692,7 +695,7 @@ const char *executable_path(void) {
   DWORD n = GetModuleFileNameW(NULL, name, 32768);
   if (!n || n >= 32768)
     fail("cannot locate " SLATE_NAME " executable");
-  return slash(utf8(name));
+  return normalize_windows_path(utf8(name));
 #elif defined(__APPLE__)
   uint32_t n = 0;
   (void)_NSGetExecutablePath(NULL, &n);

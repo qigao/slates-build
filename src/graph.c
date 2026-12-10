@@ -677,7 +677,8 @@ void print_graph_json(const Graph *g) {
     json_set(target, "kind",
              json_create_string(m->kind == MODULE_PROVIDER ? "provider" :
                                 json_get_string(m->data, "kind")));
-    json_set(target, "runnable", json_create_bool(module_runnable(p, m)));
+    json_set(target, "runnable",
+             json_create_bool(!m->test_only && module_runnable(p, m)));
     json_set(target, "test",
              json_create_bool(m->test_name && (p->native || m->tools == &p->host)));
     json_set(target, "testName", m->test_name ? json_create_string(m->test_name)
