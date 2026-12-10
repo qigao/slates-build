@@ -421,7 +421,7 @@ def main() -> int:
                 },
                 "peer_runner": {
                     "tool": "peer_fixture",
-                    "args": ["$builddir/peer_asset.txt"],
+                    "args": ["peer_asset.txt"],
                     "labels": ["standalone"],
                 },
             },
